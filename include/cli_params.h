@@ -1,0 +1,19 @@
+#ifndef CLI_PARAMS_H
+#define CLI_PARAMS_H
+
+#include <stdbool.h>
+
+typedef struct {
+    char *doh_url;
+    int port;
+    char *address;
+    char **zone;
+    char **blocklist;
+    int timeout;
+
+    bool insecure;
+} ProgArgs;
+
+int process_cli(int argc, char **argv, ProgArgs *args);
+
+#endif
