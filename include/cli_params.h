@@ -14,6 +14,7 @@ typedef struct {
     bool insecure;
 } ProgArgs;
 
+bool preprocess_cli(int argc, char **argv);
 int process_cli(int argc, char **argv, ProgArgs *args);
 
 #endif

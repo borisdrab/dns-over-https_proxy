@@ -1,6 +1,7 @@
 #include <stdlib.h>
 
 #include "cli_params.h"
+#include "error_codes.h"
 
 int main (int argc, char **argv) {
 
@@ -14,6 +15,17 @@ int main (int argc, char **argv) {
     args.port = 53;
     args.timeout = 3;
 
-    process_cli(argc, argv, &args);
+    bool occurence_h_result = preprocess_cli(argc, argv);
+    int result_of_cli = 0;
+
+    if (occurence_h_result == false) {
+        result_of_cli = process_cli(argc, argv, &args);
+    }
+
+    if (result_of_cli != 0) {
+        return result_of_cli;
+    }
+
+    return 0;
     
 }

@@ -5,10 +5,27 @@
 #include <string.h>
 
 #include <ctype.h>
+#include <arpa/inet.h>
 
 #include "error_codes.h"
 #include "cli_params.h"
 
+ bool preprocess_cli(int argc, char **argv) {
+
+    bool occurrence_h = false;
+
+    for (int index = 1; argc > index ; index++) { 
+        if (strcmp(argv[index], "-h") == 0 || strcmp(argv[index], "--help") == 0) {
+            occurrence_h = true;
+
+            printf("Help message TBD\n");
+
+            break;
+        }
+    }
+
+    return occurrence_h;
+ }
 
 int process_cli(int argc, char **argv, ProgArgs *args) {
 
@@ -18,13 +35,10 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
     bool seen_w_param = false;
     bool seen_i_param = false;
 
+    int zone_count = 0;
+    int blocklist_count = 0;
+
     for (int index = 1; argc > index ; index++) {  
-
-        if (strcmp(argv[index], "-h") == 0 || strcmp(argv[index], "--help") == 0) {
-            printf("Help message TBD");
-
-            return 0;
-        }
 
         if (strcmp(argv[index],"-u") == 0) {
             if (argv[index+1] == NULL) {
@@ -37,13 +51,22 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
 
             seen_u_param = true;
 
-                //checknut duplic
+            int valid_doh_url_http = strncmp(argv[index+1], "http://", 7);
+            int valid_doh_url_https = strncmp(argv[index+1], "https://", 8);
+
+            if (valid_doh_url_http != 0 && valid_doh_url_https != 0) {
+                return EX_USAGE;
+            }
+
+            // hlbsia kontrola a coverage
         
 
             args->doh_url = argv[index+1];
+
+            index++;
         }
 
-        if (strcmp(argv[index], "-p") == 0) {
+        else if (strcmp(argv[index], "-p") == 0) {
             if (argv[index+1] == NULL) {
                 return EX_USAGE;
             }
@@ -54,8 +77,6 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
 
             seen_p_param = true;
 
-            args->port = strtol(argv[index+1], NULL,10);
-
             // kontrola
             
             for (int jndex = 0; jndex < strlen(argv[index+1]); jndex++) {
@@ -64,12 +85,19 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
                 }
             }
 
-            if (args->port < 1 || args->port > 65535){
+            args->port = strtol(argv[index+1], NULL,10);
+
+            if (args->port < 1 || args->port > 65535){      //
                 return EX_USAGE;
             }
+
+            index++;
         }
 
-        if (strcmp(argv[index], "-a") == 0) {
+        else if (strcmp(argv[index], "-a") == 0) {
+            struct in_addr ipv4;
+            struct in6_addr ipv6;
+
             if (argv[index+1] == NULL) {
                 return EX_USAGE;
             }
@@ -78,12 +106,21 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
                 return EX_USAGE;
             }
 
+            int ipv4_res = inet_pton(AF_INET, argv[index+1], &ipv4);
+            int ipv6_res = inet_pton(AF_INET6, argv[index+1], &ipv6);
+
+            if (ipv4_res == 0 && ipv6_res == 0) {
+                return EX_USAGE;
+            }
+
             seen_a_param = true;
 
             args->address = argv[index+1];
+
+            index++;
         }
 
-        if (strcmp(argv[index], "-w") == 0) {
+        else if (strcmp(argv[index], "-w") == 0) {
             if (argv[index+1] == NULL) {
                 return EX_USAGE;
             }
@@ -105,9 +142,11 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
             if (args->timeout < 1 || args->timeout > 3600){
                 return EX_USAGE;
             }
+
+            index++;
         }
 
-        if (strcmp(argv[index], "--insecure") == 0) {
+        else if (strcmp(argv[index], "--insecure") == 0) {
         
             if (seen_i_param == true) {
                 return EX_USAGE;
@@ -117,8 +156,62 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
 
             args->insecure = true;
         }
+
+        else if (strcmp(argv[index], "-z") == 0) {
+
+            if (argv[index+1] == NULL) {
+                return EX_USAGE;
+            }
+
+            char **zone_mem;
+
+            zone_mem = realloc(args->zone, sizeof(char *) * (zone_count + 1));
+
+            if (zone_mem == NULL) {
+                fprintf(stderr, "Memory allocation error.\n");
+                //return ERR;
+            } else {
+                args->zone = zone_mem;
+                args->zone[zone_count] = argv[index + 1];
+                zone_count++;
+            }
+
+            index++;
+        }
+
+        else if (strcmp(argv[index], "-b") == 0) {
+
+            if (argv[index+1] == NULL) {
+                return EX_USAGE;
+            }
+
+            char **blocklist_mem;
+
+            blocklist_mem = realloc(args->blocklist, sizeof(char *) * (blocklist_count + 1));
+
+            if (blocklist_mem == NULL) {
+                fprintf(stderr, "Memory allocation error.\n");
+                // return ERR;
+            } else {
+                args->blocklist = blocklist_mem;
+                args->blocklist[blocklist_count] = argv[index + 1];
+                blocklist_count++;
+            }
+
+            index++;
+
+        }
+
+        else {
+            return EX_USAGE;
+        }
+
     }
 
-return 0;
+    if (seen_u_param == false) {
+        return EX_USAGE;
+    }
+
+    return 0;
 
 }
