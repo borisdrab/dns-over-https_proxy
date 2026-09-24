@@ -1,7 +1,9 @@
 #include <stdlib.h>
 
-#include "cli_params.h"
 #include "error_codes.h"
+#include "cli_params.h"
+#include "communication.h"
+
 
 int main (int argc, char **argv) {
 
@@ -25,6 +27,8 @@ int main (int argc, char **argv) {
     if (result_of_cli != 0) {
         return result_of_cli;
     }
+
+    communicate(&args);
 
     return 0;
     
