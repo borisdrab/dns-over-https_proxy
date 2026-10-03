@@ -36,7 +36,7 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
     bool seen_i_param = false;
 
     int zone_count = 0;
-    int blocklist_count = 0;
+    //int blocklist_count = 0;
 
     for (int index = 1; argc > index ; index++) {  
 
@@ -87,7 +87,7 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
 
             args->port = strtol(argv[index+1], NULL,10);
 
-            if (args->port < 1 || args->port > 65535){      //
+            if (args->port < 1 || args->port > 65535){
                 return EX_USAGE;
             }
 
@@ -187,15 +187,15 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
 
             char **blocklist_mem;
 
-            blocklist_mem = realloc(args->blocklist, sizeof(char *) * (blocklist_count + 1));
+            blocklist_mem = realloc(args->blocklist, sizeof(char *) * (args->blocklist_count + 1));
 
             if (blocklist_mem == NULL) {
                 fprintf(stderr, "Memory allocation error.\n");
                 // return ERR;
             } else {
                 args->blocklist = blocklist_mem;
-                args->blocklist[blocklist_count] = argv[index + 1];
-                blocklist_count++;
+                args->blocklist[args->blocklist_count] = argv[index + 1];
+                args->blocklist_count++;
             }
 
             index++;

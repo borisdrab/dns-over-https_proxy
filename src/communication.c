@@ -5,98 +5,500 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <poll.h>
 
 
 #include "error_codes.h"
 #include "cli_params.h"
+#include "signal_util.h"
+#include "communication.h"
+
+void dns_error_response(char udp_message_buffer[], int received_udp_message_length, enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag) {
+
+    uint8_t qr_for_response = udp_message_buffer[2] | 0x80;
+    uint8_t opcode_for_response = udp_message_buffer[2] & 0x78;
+    uint8_t rd_for_repsonse = udp_message_buffer[2] & 0x01;
+
+    uint8_t cd_for_response = udp_message_buffer[3] & 0x10;
+    uint8_t ra_for_response = udp_message_buffer[3] | 0x80;
+    uint8_t ad_for_response = udp_message_buffer[3] & 0x00;
+    uint8_t z_for_response = udp_message_buffer[3] & 0x00;
+
+    //pripad ked local AA = 1
+
+    char dns_response_buffer[(qname_end_index + 4) - 12];
+
+    int index;
+
+    if (question_parsed == true) {
+        for (index = 12; index < qname_end_index; index++) {
+            dns_response_buffer[index] = udp_message_buffer[index];
+        }
+    }
+    else {
+        uint16_t qdcount_for_response = (udp_message_buffer[4] << 8) & 0x00;
+    }
+
+
+    //Header
+    if (opt_in_response_flag == true){
+        dns_response_buffer[10] = 0;
+        dns_response_buffer[11] = 1;
+    }
+    else {
+        dns_response_buffer[10] = 0;
+        dns_response_buffer[11] = 0;
+    }
+
+    //Record
+    dns_response_buffer[index + 1] = 0x00;
+
+    dns_response_buffer[index + 2] = 0x00;
+    dns_response_buffer[index + 3] = 0x29;
+
+    dns_response_buffer[index + 4] = 0x04;
+    dns_response_buffer[index + 5] = 0xD2;
+
+    dns_response_buffer[index + 6] = 0x00;
+    dns_response_buffer[index + 7] = 0x00;
+    dns_response_buffer[index + 8] = 0x00;
+    dns_response_buffer[index + 9] = 0x00;
+
+    dns_response_buffer[index + 10] = 0x00;
+    dns_response_buffer[index + 11] = 0x00;
+}
+
+int optional_section_record_parser(char udp_message_buffer[], int received_udp_message_length, int optional_section_index, bool *optional_record_type_flag) {
+    int name_record_remaining_count = udp_message_buffer[optional_section_index];
+
+    while (optional_section_index < received_udp_message_length) {
+        if (udp_message_buffer[optional_section_index] == 0) {
+
+            optional_section_index++;
+
+            break;
+                                    
+        }
+
+        else if ((((udp_message_buffer[optional_section_index] << 8) | udp_message_buffer[optional_section_index + 1]) >> 14) == 3){
+                                        
+            optional_section_index += 2;
+
+            break;
+
+                                    
+        }
+        else {
+            name_record_remaining_count = udp_message_buffer[optional_section_index];
+
+            optional_section_index = optional_section_index + name_record_remaining_count + 1;
+        }
+    }
+
+    *optional_record_type_flag = (((udp_message_buffer[optional_section_index] << 8) | udp_message_buffer[optional_section_index + 1]) == 41);
+
+    optional_section_index += 8;  // TYPE + CLASS + TTL
+
+    uint16_t optional_record_rdlength = (((udp_message_buffer[optional_section_index] << 8) | udp_message_buffer[optional_section_index + 1]) | 0x00);
+
+
+    int next_record_index = optional_section_index + 2 + optional_record_rdlength;
+    
+    return next_record_index;
+                                
+}
+
+void cleanup_sockets_func(int tcp_socket, int udp_socket) {
+
+    close(tcp_socket);
+    close(udp_socket);
+
+}
 
 
 int communicate(ProgArgs *args) {
 
-    int udp_v4_socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
-    int udp_v6_socket_fd = socket(AF_INET6, SOCK_DGRAM, 0);
+    if (args->address != NULL) {
 
-    if (udp_v4_socket_fd == -1 || udp_v6_socket_fd == -1) {
+        struct in_addr ipv4;
+        struct in6_addr ipv6;
 
-        close(udp_v4_socket_fd);
-        close(udp_v6_socket_fd);
+        if (inet_pton(AF_INET, args->address, &ipv4)) {
 
-        return EX_UNAVAILABLE;
-    }
+            int udp_v4_socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
+            int tcp_v4_socket_fd = socket(AF_INET, SOCK_STREAM, 0);
 
-    int tcp_v4_socket_fd = socket(AF_INET, SOCK_STREAM, 0);
-    int tcp_v6_socket_fd = socket(AF_INET6, SOCK_STREAM, 0);
+            if (udp_v4_socket_fd == -1 || tcp_v4_socket_fd == -1) {
 
-    if (tcp_v4_socket_fd == -1 || tcp_v6_socket_fd == -1) {
+                close(udp_v4_socket_fd);
+                close(tcp_v4_socket_fd);
 
-        close(tcp_v4_socket_fd);
-        close(tcp_v6_socket_fd);
+                return EX_UNAVAILABLE;
+            }
 
-        return EX_UNAVAILABLE;
+            struct sockaddr_in bind_v4_addr;
+
+            bind_v4_addr.sin_family = AF_INET;
+
+            if (inet_pton(AF_INET, args->address, &ipv4) == 1) {
+                bind_v4_addr.sin_addr = ipv4;
+            }
+
+            bind_v4_addr.sin_port = htons(args->port);
+
+            int udp_v4_bind_res = bind(udp_v4_socket_fd, (struct sockaddr *) &bind_v4_addr, sizeof(bind_v4_addr));
+            if (udp_v4_bind_res == -1) {
+                close (udp_v4_socket_fd);
+
+                return EX_UNAVAILABLE;
+            }
+
+            int tcp_v4_bind_res = bind(tcp_v4_socket_fd, (struct sockaddr *) &bind_v4_addr, sizeof(bind_v4_addr));
+            if (tcp_v4_bind_res == -1) {
+                close (tcp_v4_socket_fd);
+
+                return EX_UNAVAILABLE;
+            }
+
+            int listen_tcp_v4_stage = listen(tcp_v4_socket_fd, 12);      //konštantu SOMAXCONN
+
+            if (listen_tcp_v4_stage == -1) {
+                close(tcp_v4_socket_fd);
+
+                return EX_UNAVAILABLE;
+            }
+
+            struct pollfd socket_fds[2];
+
+            socket_fds[0].fd = tcp_v4_socket_fd;
+            socket_fds[0].events = POLLIN;
+            socket_fds[0].revents = 0;
+
+            socket_fds[1].fd = udp_v4_socket_fd;
+            socket_fds[1].events = POLLIN;
+            socket_fds[1].revents = 0;
+
+            
+            while (shutdown_flag == 0) {
+                int poll_result = poll(socket_fds, 2, -1);
+
+                struct sockaddr_in client_address;
+                socklen_t client_addr_len = sizeof(client_address);
+
+                if (poll_result == -1) {
+                    if (shutdown_flag == 1) {
+                        break;
+                    }
+
+                    cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
+                    return EX_UNAVAILABLE;
+                }
+
+                if (socket_fds[0].revents & POLLIN) {
+                    int client_fd = accept(tcp_v4_socket_fd, (struct sockaddr *)&client_address, &client_addr_len);
+
+                    if (client_fd == -1) {
+                        close(tcp_v4_socket_fd);
+
+                        return EX_UNAVAILABLE;
+                    }
+
+                    char tcp_message_buffer[65536];
+
+
+                    int received_tcp_message_length = recv(client_fd, &tcp_message_buffer, sizeof(tcp_message_buffer), 0);
+
+                    if (received_tcp_message_length == -1 ) {
+                        close(client_fd);
+
+                        return EX_UNAVAILABLE;
+                    }
+
+                    if (received_tcp_message_length == 0 ) {
+                        close(client_fd);
+
+                    }
+                }
+
+                if (socket_fds[1].revents & POLLIN) {
+                    struct sockaddr_in client_address;
+                    socklen_t client_addr_len = sizeof(client_address);
+
+                    char udp_message_buffer[65535];
+
+                    int received_udp_message_length = recvfrom(udp_v4_socket_fd, udp_message_buffer, sizeof(udp_message_buffer), 0, (struct sockaddr*)&client_address, &client_addr_len);
+
+                    bool opt_in_response_flag = false;
+
+
+                    if (received_udp_message_length == -1) {
+                        close(udp_v4_socket_fd);
+
+                        return EX_UNAVAILABLE;
+                    }
+
+                    if (received_udp_message_length < 12) { 
+                        continue;
+                    } else {
+                        if ((udp_message_buffer[2] & 0x80) != 0) {
+                            continue;
+                        }
+                        if ((udp_message_buffer[2] & 0x78) != 0) {
+                            //invalid -> NOTIMP response
+                        }
+
+                        uint16_t qdcount_high_shift = udp_message_buffer[4] << 8;
+                        if ((qdcount_high_shift | udp_message_buffer[5]) != 1) {
+                            //invalid -> FORMERR
+                        }
+
+                        uint16_t ancount_record_count = ((udp_message_buffer[6] << 8) | udp_message_buffer[7]);
+                        uint16_t nscount_record_count = ((udp_message_buffer[8] << 8) | udp_message_buffer[9]);
+                        uint16_t arcount_record_count = ((udp_message_buffer[10] << 8) | udp_message_buffer[11]);
+
+                        int label_remaining_count;
+                        int qname_index = 12;
+
+                        char qname[256];
+                        int qname_index_write = 0;
+
+                        bool question_parsed = false;
+
+                        while (qname_index < received_udp_message_length) {
+                            if (udp_message_buffer[qname_index] == 0) {
+                                break;
+                            
+                            }
+                            else {
+                                label_remaining_count = udp_message_buffer[qname_index];
+
+                                qname_index++;
+
+                                //malformed kontrola tbd
+
+                                for (; label_remaining_count != 0; label_remaining_count--) {
+                                    qname[qname_index_write] = udp_message_buffer[qname_index];
+                                    qname_index_write++;
+                                    
+                                    qname_index++;
+                                
+                                }
+                            
+                            }
+                        }
+
+                        question_parsed = true;
+
+                        qname[qname_index_write] = '\0';
+
+                        int qname_end_index = qname_index;
+
+                        int qtype_high_byte = qname_end_index + 1;
+                        int qtype_low_byte = qname_end_index + 2;
+
+                        int qclass_high_byte = qname_end_index + 3;
+                        int qclass_low_byte = qname_end_index + 4;
+
+                        uint16_t qtype_full = (udp_message_buffer[qtype_high_byte] << 8) | udp_message_buffer[qtype_low_byte];
+
+                        uint16_t qclass_full = (udp_message_buffer[qclass_high_byte] << 8) | udp_message_buffer[qclass_low_byte];
+
+                        if (qtype_full == 251 || qtype_full == 252) {
+                            //invalid->refused
+
+                            dns_error_response(udp_message_buffer, received_udp_message_length, 5, question_parsed, qname_end_index, opt_in_response_flag);
+                        }
+
+                        if (qclass_full != 1) {
+                            //invalid-> NOTIMP
+
+                            dns_error_response(udp_message_buffer, received_udp_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag);
+                        }
+
+
+
+                        int optional_section_index = qname_end_index + 5;
+                        bool optional_record_type_flag;
+                        int opt_record_number = 0;
+
+                        for (int index = 0; index < ancount_record_count; index++) {
+                            optional_section_index = optional_section_record_parser(udp_message_buffer, received_udp_message_length, optional_section_index, &optional_record_type_flag);
+
+                            if (optional_record_type_flag == true) {
+                              //FORMERR
+                            
+                            }
+                        }
+
+                        for (int jndex = 0; jndex < nscount_record_count; jndex++) {
+                            optional_section_index = optional_section_record_parser(udp_message_buffer, received_udp_message_length, optional_section_index, &optional_record_type_flag);
+
+                            if (optional_record_type_flag ==true) {
+                                
+                                //FORMERR
+                            
+                            }
+                        }
+                        
+                        for (int kndex = 0; kndex < arcount_record_count; kndex++) {
+                            bool optional_root_name = (udp_message_buffer[optional_section_index] == 0);
+
+                            optional_section_index = optional_section_record_parser(udp_message_buffer, received_udp_message_length, optional_section_index, &optional_record_type_flag);
+
+                            if (optional_record_type_flag == true) {
+                                opt_record_number++;
+
+                                if (optional_root_name == false) {
+                                    //FORMERR
+                                }
+
+                                if (opt_record_number < 1) {
+                                    opt_in_response_flag = true;
+                                    //Valid
+
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        else if (inet_pton(AF_INET6, args->address, &ipv6)){
+
+            int udp_v6_socket_fd = socket(AF_INET6, SOCK_DGRAM, 0);
+            int tcp_v6_socket_fd = socket(AF_INET6, SOCK_STREAM, 0);
+
+            if (udp_v6_socket_fd == -1 || tcp_v6_socket_fd == -1) {
+
+                close(udp_v6_socket_fd);
+                close(tcp_v6_socket_fd);
+
+                return EX_UNAVAILABLE;
+                
+            }
+
+            struct sockaddr_in6 bind_v6_addr;
+
+
+            bind_v6_addr.sin6_family = AF_INET6;
+
+            if (inet_pton(AF_INET6, args->address, &ipv6) == 1) {
+                bind_v6_addr.sin6_addr = ipv6;
+            }
+
+            bind_v6_addr.sin6_port = htons(args->port);
+
+
+
+            int udp_v6_bind_res = bind(udp_v6_socket_fd,(struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
+            if (udp_v6_bind_res == -1) {
+                close(udp_v6_socket_fd);
+
+                return EX_UNAVAILABLE;
+            }
+
+
+            int tcp_v6_bind_res = bind(tcp_v6_socket_fd, (struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
+            if (tcp_v6_bind_res == -1) {
+                close(tcp_v6_socket_fd);
+
+                return EX_UNAVAILABLE;
+            }
+
+
+            int listen_tcp_v6_stage = listen(tcp_v6_socket_fd, 12);      //konštantu SOMAXCONN
+
+            if (listen_tcp_v6_stage == -1) {
+                close(tcp_v6_socket_fd);
+
+                return EX_UNAVAILABLE;
+            }
+        }
+        else {
+            return EX_UNAVAILABLE;
+        }
+
+    } 
+
+    else {
+        struct in_addr ipv4;
+        struct in6_addr ipv6;
+
+        int udp_v4_socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
+        int udp_v6_socket_fd = socket(AF_INET6, SOCK_DGRAM, 0);
+
+        if (udp_v4_socket_fd == -1 || udp_v6_socket_fd == -1) {
+
+            close(udp_v4_socket_fd);
+            close(udp_v6_socket_fd);
+
+            return EX_UNAVAILABLE;
+        }
+
+        int tcp_v4_socket_fd = socket(AF_INET, SOCK_STREAM, 0);
+        int tcp_v6_socket_fd = socket(AF_INET6, SOCK_STREAM, 0);
+
+        if (tcp_v4_socket_fd == -1 || tcp_v6_socket_fd == -1) {
+
+            close(tcp_v4_socket_fd);
+            close(tcp_v6_socket_fd);
+
+            return EX_UNAVAILABLE;
+                
+        }
+
+        struct sockaddr_in bind_v4_addr;
+        struct sockaddr_in6 bind_v6_addr;
+
         
+        bind_v4_addr.sin_family = AF_INET;
+
+        bind_v4_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+        bind_v6_addr.sin6_family = AF_INET6;
+
+        bind_v6_addr.sin6_addr = in6addr_any;
+        
+
+        bind_v4_addr.sin_port = htons(args->port);
+        bind_v6_addr.sin6_port = htons(args->port);
+
+
+        int udp_v6_bind_res = bind(udp_v6_socket_fd,(struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
+        if (udp_v6_bind_res == -1) {
+            close(udp_v6_socket_fd);
+
+            return EX_UNAVAILABLE;
+        }
+
+
+        int tcp_v6_bind_res = bind(tcp_v6_socket_fd, (struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
+        if (tcp_v6_bind_res == -1) {
+            close(tcp_v6_socket_fd);
+
+            return EX_UNAVAILABLE;
+        }
+
+        int listen_tcp_v4_stage = listen(tcp_v4_socket_fd, 12);      //konštantu SOMAXCONN
+
+        if (listen_tcp_v4_stage == -1) {
+            close(tcp_v4_socket_fd);
+
+            return EX_UNAVAILABLE;
+        }
+
+        int listen_tcp_v6_stage = listen(tcp_v6_socket_fd, 12);      //konštantu SOMAXCONN
+
+        if (listen_tcp_v6_stage == -1) {
+            close(tcp_v6_socket_fd);
+
+            return EX_UNAVAILABLE;
+        }
+
+        cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
+        cleanup_sockets_func(tcp_v6_socket_fd, udp_v6_socket_fd);
     }
-
-    struct sockaddr_in bind_v4_addr;
-    struct sockaddr_in6 bind_v6_addr;
-
-    //setsockopt(sockfd, level, optname, optval, socklen_t optlen);           // prebrate z (https://www.geeksforgeeks.org/c/socket-programming-cc/) tbd
-
-    struct in_addr ipv4;
-    struct in6_addr ipv6;
-
-    bind_v4_addr.sin_family = AF_INET;
-
-    if (inet_pton(AF_INET, args->address, &ipv4) == 1) {
-        bind_v4_addr.sin_addr = ipv4;
-    }
-
-    bind_v4_addr.sin_port = htons(args->port);
-
-
-    bind_v6_addr.sin6_family = AF_INET6;
-
-    if (inet_pton(AF_INET6, args->address, &ipv6) == 1) {
-        bind_v6_addr.sin6_addr = ipv6;
-    }
-
-    bind_v6_addr.sin6_port = htons(args->port);
-
-
-
-    int udp_v4_bind_res = bind(udp_v4_socket_fd, (struct sockaddr *) &bind_v4_addr, sizeof(bind_v4_addr));
-    if (udp_v4_bind_res == -1) {
-        return EX_UNAVAILABLE;
-    }
-
-    int udp_v6_bind_res = bind(udp_v6_socket_fd,(struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
-    if (udp_v6_bind_res == -1) {
-        return EX_UNAVAILABLE;
-    }
-
-    int tcp_v4_bind_res = bind(tcp_v4_socket_fd, (struct sockaddr *) &bind_v4_addr, sizeof(bind_v4_addr));
-    if (tcp_v4_bind_res == -1) {
-        return EX_UNAVAILABLE;
-    }
-
-    int tcp_v6_bind_res = bind(tcp_v6_socket_fd, (struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
-    if (tcp_v6_bind_res == -1) {
-        return EX_UNAVAILABLE;
-    }
-
-
-    
-    int listen_tcp_v4_stage = listen(tcp_v4_socket_fd, 12);      //konštantu SOMAXCONN
-
-    if (listen_tcp_v4_stage == -1) {
-        return EX_UNAVAILABLE;
-    }
-
-    int listen_tcp_v6_stage = listen(tcp_v6_socket_fd, 12);      //konštantu SOMAXCONN
-
-    if (listen_tcp_v6_stage == -1) {
-        return EX_UNAVAILABLE;
-    }
-
 
     return 0;
 

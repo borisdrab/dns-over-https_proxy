@@ -9,6 +9,7 @@ typedef struct {
     char *address;
     char **zone;
     char **blocklist;
+    int blocklist_count;
     int timeout;
 
     bool insecure;

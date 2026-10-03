@@ -1,9 +1,18 @@
 #include <stdlib.h>
+#include <signal.h>
 
 #include "error_codes.h"
 #include "cli_params.h"
 #include "communication.h"
+#include "signal_util.h"
 
+volatile sig_atomic_t shutdown_flag = 0;
+
+void handle_signal_interrupt(int signumber) {
+    if (signumber == SIGINT || signumber == SIGTERM) {
+        shutdown_flag = 1;
+    }
+}
 
 int main (int argc, char **argv) {
 
@@ -13,6 +22,7 @@ int main (int argc, char **argv) {
     args.address = NULL;
     args.zone = NULL;
     args.blocklist = NULL;
+    args.blocklist_count = 0;
     args.insecure = false;
     args.port = 53;
     args.timeout = 3;
@@ -27,6 +37,9 @@ int main (int argc, char **argv) {
     if (result_of_cli != 0) {
         return result_of_cli;
     }
+
+    signal(SIGINT, handle_signal_interrupt);
+    signal(SIGTERM, handle_signal_interrupt);
 
     communicate(&args);
 
