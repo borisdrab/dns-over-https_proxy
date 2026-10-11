@@ -1,6 +1,8 @@
 #ifndef COMMUNICATION_H
 #define COMMUNICATION_H
 
+#include "cli_params.h"
+
 enum DnsResponseCode {
     NOERROR = 0,
     FORMERR = 1,

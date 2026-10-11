@@ -13,7 +13,7 @@
 #include "signal_util.h"
 #include "communication.h"
 
-void dns_error_response(char udp_message_buffer[], int received_udp_message_length, enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class) {
+void dns_error_response(char udp_message_buffer[], int received_udp_message_length, enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class, char dns_response_buffer_var[], int *dns_response_length_var) {
 
     uint8_t qr_for_response = 0x80;
     uint8_t opcode_for_response = udp_message_buffer[2] & 0x78;
@@ -134,7 +134,7 @@ void dns_error_response(char udp_message_buffer[], int received_udp_message_leng
 
     if (end_of_response_lenght > udp_error_response_limit) {
         
-        dns_response_buffer[2] = dns_response_buffer[2] | 0x02;
+        dns_response_buffer[2] = dns_response_buffer[2] | 0x02;     //TC
 
         dns_response_buffer[6] = dns_response_buffer[6] & 0x00;
         dns_response_buffer[7] = dns_response_buffer[7] & 0x00;
@@ -143,6 +143,8 @@ void dns_error_response(char udp_message_buffer[], int received_udp_message_leng
         dns_response_buffer[9] = dns_response_buffer[9] & 0x00;
 
     }
+
+    *dns_response_length_var = end_of_response_lenght;
 }
 
 int optional_section_record_parser(char udp_message_buffer[], int received_udp_message_length, int optional_section_index, bool *optional_record_type_flag, uint16_t *optional_record_class) {
@@ -311,6 +313,20 @@ int communicate(ProgArgs *args) {
 
                     bool opt_in_response_flag = false;
 
+                    bool question_parsed = false;
+
+                    int qname_index = 12;
+
+                    int qname_end_index = qname_index;
+
+                    bool optional_record_type_flag;
+
+                    uint16_t optional_record_class;
+
+                    char dns_response_buffer_var[999];         //size of the buff
+
+                    int dns_response_length_var;
+
 
                     if (received_udp_message_length == -1) {
                         close(udp_v4_socket_fd);
@@ -325,12 +341,22 @@ int communicate(ProgArgs *args) {
                             continue;
                         }
                         if ((udp_message_buffer[2] & 0x78) != 0) {
-                            //invalid -> NOTIMP response
+                            dns_error_response(udp_message_buffer, received_udp_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                            int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                                continue;
+                            }
+
+                            //end of query
                         }
 
                         uint16_t qdcount_high_shift = udp_message_buffer[4] << 8;
                         if ((qdcount_high_shift | udp_message_buffer[5]) != 1) {
-                            //invalid -> FORMERR
+                            //invalid -> FOR
+                            continue;
                         }
 
                         uint16_t ancount_record_count = ((udp_message_buffer[6] << 8) | udp_message_buffer[7]);
@@ -343,7 +369,6 @@ int communicate(ProgArgs *args) {
                         char qname[256];
                         int qname_index_write = 0;
 
-                        bool question_parsed = false;
 
                         while (qname_index < received_udp_message_length) {
                             if (udp_message_buffer[qname_index] == 0) {
@@ -372,8 +397,6 @@ int communicate(ProgArgs *args) {
 
                         qname[qname_index_write] = '\0';
 
-                        int qname_end_index = qname_index;
-
                         int qtype_high_byte = qname_end_index + 1;
                         int qtype_low_byte = qname_end_index + 2;
 
@@ -384,17 +407,33 @@ int communicate(ProgArgs *args) {
 
                         uint16_t qclass_full = (udp_message_buffer[qclass_high_byte] << 8) | udp_message_buffer[qclass_low_byte];
 
-                        bool optional_record_type_flag;
-                        uint16_t optional_record_class;
 
                         if (qtype_full == 251 || qtype_full == 252) {
 
-                            dns_error_response(udp_message_buffer, received_udp_message_length, 5, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class);
+                            dns_error_response(udp_message_buffer, received_udp_message_length, 5, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                            int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                                continue;
+                            }
+
+                            //end of query
                         }
 
                         if (qclass_full != 1) {
 
-                            dns_error_response(udp_message_buffer, received_udp_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class);
+                            dns_error_response(udp_message_buffer, received_udp_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                             int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                                continue;
+                            }
+
+                            //end of query
                         }
 
 
@@ -406,7 +445,16 @@ int communicate(ProgArgs *args) {
                             optional_section_index = optional_section_record_parser(udp_message_buffer, received_udp_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
 
                             if (optional_record_type_flag == true) {
-                              dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class);
+                              dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                              int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                if (send_error_response == -1) {
+                                    //ERR
+                                    continue;
+                                }
+
+                                //end of query
                             
                             }
                         }
@@ -416,8 +464,16 @@ int communicate(ProgArgs *args) {
 
                             if (optional_record_type_flag ==true) {
                                 
-                                dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class);
+                                dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
                             
+                                if (send_error_response == -1) {
+                                    //ERR
+                                    continue;
+                                }
+
+                                //end of query
                             }
                         }
                         
@@ -430,8 +486,16 @@ int communicate(ProgArgs *args) {
                                 opt_record_number++;
 
                                 if (optional_root_name == false) {
-                                    dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class);
-                                    
+                                    dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                    int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_error_response == -1) {
+                                        //ERR
+                                        continue;
+                                    }
+
+                                    //end of query
                                 }
 
                                 if (opt_record_number == 1) {
