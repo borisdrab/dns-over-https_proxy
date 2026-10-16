@@ -6,9 +6,11 @@
 #include <stdlib.h>
 
 #include "error_codes.h"
+#include "hashtable.h"
 
 
-int processing_file (char **cli_blocklist, int cli_blocklist_count) {
+
+int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *blocklist_hashtable) {
 
     for (int index = 0; index < cli_blocklist_count; index++) {
         FILE *txt_blocklist_file = fopen(cli_blocklist[index], "r");
@@ -65,102 +67,135 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count) {
 
                 //int token_length;
 
-                for (int kndex = 0; kndex < domain_lenght2; kndex++) {
+                for (int kndex = 0; kndex <= domain_lenght2; kndex++) {
 
-                    if (isspace(domain_sequence_buf2[kndex]) == true) {
+                    if ((isspace(domain_sequence_buf2[kndex]) == true || domain_sequence_buf2[kndex] == '\0')) {
                         
                         token_buffer_length = kndex - start_token_index;
 
-                        start_token_index = kndex + 1;
+                        if (token_buffer_length == 0) {             //viac whitespaces za sebou
+                            start_token_index = kndex + 1;
+
+                            continue;
+                        }
+
                         char token[token_buffer_length + 1];
                         token[token_buffer_length] = '\0';
 
-                        memcpy(token, domain_sequence_buf2, token_buffer_length);
+                        char *token_start_pointer = domain_sequence_buf2 + start_token_index;
+
+                        memcpy(token, token_start_pointer, token_buffer_length);
+
+                        start_token_index = kndex + 1;
+
+                        for (int endex = 0; endex < token_buffer_length; endex++){
+                            token[endex] = tolower((unsigned char)token[endex]);        //(unsigned char) rada od chatgpt
+                        } 
 
                         if (first_token_flag == true) {
                             char *reuslt_of_first_token = strchr(token, ':');
 
                             if (reuslt_of_first_token != NULL) {
+                                first_token_flag = false;
                                 continue;
                             }
                         }
 
-                        first_token_flag = false;
                         int token_counting_elems = 0;
+
+
+                        if (strcmp(token, "localhost") == 0) {
+                                first_token_flag = false;
+                                continue;
+                        }
+                        if (strcmp(token, "localhost.localdomain") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "local") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "broadcasthost") == 0) {
+                        continue;
+                        }
+                        if (strcmp(token, "ip6-localhost") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "ip6-loopback") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "ip6-localnet") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "ip6-loopback") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "ip6-localnet") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "ip6-mcastprefix") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "ip6-allnotes") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "ip6-allrouters") == 0) {
+                            continue;
+                        }
+                        if (strcmp(token, "ip6-allhosts") == 0) {
+                            continue;
+                        }
 
                         for (int bndex = 0; bndex < token_buffer_length; bndex++) {
                             if (isdigit(token[bndex]) !=  0 || token[bndex] == '.') {
                                 token_counting_elems++;
 
-                                if (token_counting_elems == token_buffer_length) {
-                                    start_token_index = bndex + 1;
-                                }
-                            }
-
-                            if (strcmp(token, "localhost") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "localhost.localdomain") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "local") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "broadcasthost") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-localhost") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-loopback") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-localnet") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-loopback") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-localnet") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-mcastprefix") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-allnotes") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-allrouters") == 0) {
-                                continue;
-                            }
-                            if (strcmp(token, "ip6-allhosts") == 0) {
-                                continue;
                             }
                         }
+                        
+                        if (first_token_flag == true && token_counting_elems == token_buffer_length) {      //kontrola ci je prvy token ipv4 addr
+                            first_token_flag = false;
+
+                            continue;
+                        }
+
+                        first_token_flag = false;
 
                         int number_of_labels = 0;
                         int length_of_label = 0;
 
-                        if (token_buffer_length <= 253) {
+                        if (token_buffer_length <= 253 || (token_buffer_length == 254 && token[token_buffer_length - 1] == '.')) {
 
                             for (int whole_domain_name_index = 0; whole_domain_name_index < token_buffer_length; whole_domain_name_index++) {
                                 if (token[whole_domain_name_index] == '.') {
 
                                     if (token[whole_domain_name_index] == '.' && whole_domain_name_index == token_buffer_length - 1) {
                                         //OK
+
+                                        if (length_of_label == 0) {
+                                            free(file_content_buffer);
+                                            fclose(txt_blocklist_file);
+                                            return EX_CONFIG;
+                                        }
+
                                         break;
                                     }
 
-                                    if (number_of_labels <= 127) {
+                                    if (number_of_labels < 126) {
                                         number_of_labels++;
 
                                         if (length_of_label == 0) {
+
+                                            free(file_content_buffer);
+                                            fclose(txt_blocklist_file);
                                             return EX_CONFIG;
                                             //printf(stderr, "<file>:<line>: <message>");
                                         }
                                         length_of_label = 0;
 
                                     } else {
+
+                                        free(file_content_buffer);
+                                        fclose(txt_blocklist_file);
                                         return EX_CONFIG;
                                         //printf(stderr, "<file>:<line>: <message>");
                                     }
@@ -174,18 +209,35 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count) {
                                             //OK
                                         }
                                         else {
+
+                                            free(file_content_buffer);
+                                            fclose(txt_blocklist_file);
                                             return EX_CONFIG;
                                             //printf(stderr, "<file>:<line>: <message>");
                                         }
 
+
                                     } else {
+
+                                        free(file_content_buffer);
+                                        fclose(txt_blocklist_file);
                                         return EX_CONFIG;
                                         //printf(stderr, "<file>:<line>: <message>");
                                     }
                                 }
                             }
+
+                            if (token_buffer_length > 0 && token[token_buffer_length - 1] == '.') {
+                                token[token_buffer_length - 1] = '\0';
+                            }
+
+                             hashtable_set(blocklist_hashtable, token);
+
                         }
                         else {
+
+                            free(file_content_buffer);
+                            fclose(txt_blocklist_file);
                             return EX_CONFIG;
                             //printf(stderr, "<file>:<line>: <message>");
                         }
@@ -241,8 +293,42 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count) {
 
         free(file_content_buffer);
         fclose(txt_blocklist_file);
+        
 
     }
 
     return 0;
+}
+
+bool validation_blocking_domain_name( char *question_name, Hashtable * blocklist_hashtable) {
+
+    //trailing dot, case insensitive
+
+    bool whole_domain_name_match = hashtable_get(blocklist_hashtable, question_name);
+
+    if (whole_domain_name_match == true) {
+        return true;
+    }
+    else {
+        int index = 0;
+
+        char domain_name_reminder_buffer[256];      //zadokumentovat decision v readme 
+
+        while(question_name[index] != '\0') {
+            if (question_name[index] == '.') {
+                strcpy(domain_name_reminder_buffer, &question_name[index + 1]);
+                
+                bool sequential_domain_name_match = hashtable_get(blocklist_hashtable, domain_name_reminder_buffer);
+
+                if (sequential_domain_name_match == true) {
+                    return true;
+                }
+                
+            }
+
+            index++;
+        }
+    }
+
+    return false;
 }
