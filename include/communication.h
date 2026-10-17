@@ -2,6 +2,7 @@
 #define COMMUNICATION_H
 
 #include "cli_params.h"
+#include "hashtable.h"
 
 enum DnsResponseCode {
     NOERROR = 0,
@@ -12,6 +13,6 @@ enum DnsResponseCode {
     REFUSED = 5,
 };
 
-int communicate(ProgArgs *args);
+int communicate(ProgArgs *args, Hashtable *blocklist_hashtable);
 
 #endif

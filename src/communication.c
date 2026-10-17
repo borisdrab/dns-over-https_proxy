@@ -12,6 +12,7 @@
 #include "cli_params.h"
 #include "signal_util.h"
 #include "communication.h"
+#include "blocklist.h"
 
 void dns_error_response(char udp_message_buffer[], int received_udp_message_length, enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class, char dns_response_buffer_var[], int *dns_response_length_var) {
 
@@ -26,7 +27,6 @@ void dns_error_response(char udp_message_buffer[], int received_udp_message_leng
 
     //pripad ked local AA = 1
 
-    char dns_response_buffer[(qname_end_index + 5) + 11];
 
     int index;
 
@@ -35,19 +35,19 @@ void dns_error_response(char udp_message_buffer[], int received_udp_message_leng
 
     if (question_parsed == true) {
         for (index = 12; index < qname_end_index + 1; index++) {
-            dns_response_buffer[index] = udp_message_buffer[index];
+            dns_response_buffer_var[index] = udp_message_buffer[index];
         }
 
-        dns_response_buffer[4] = 0x00;
-        dns_response_buffer[5] = 0x01;
+        dns_response_buffer_var[4] = 0x00;
+        dns_response_buffer_var[5] = 0x01;
 
         //QNAME copied
 
-        dns_response_buffer[qname_end_index + 1] = udp_message_buffer[qname_end_index + 1];    //QTYPE
-        dns_response_buffer[qname_end_index + 2] = udp_message_buffer[qname_end_index + 2];
+        dns_response_buffer_var[qname_end_index + 1] = udp_message_buffer[qname_end_index + 1];    //QTYPE
+        dns_response_buffer_var[qname_end_index + 2] = udp_message_buffer[qname_end_index + 2];
 
-        dns_response_buffer[qname_end_index + 3] = udp_message_buffer[qname_end_index + 3];    //QCLASS
-        dns_response_buffer[qname_end_index + 4] = udp_message_buffer[qname_end_index + 4];
+        dns_response_buffer_var[qname_end_index + 3] = udp_message_buffer[qname_end_index + 3];    //QCLASS
+        dns_response_buffer_var[qname_end_index + 4] = udp_message_buffer[qname_end_index + 4];
         
 
         if (opt_in_response_flag == true) {
@@ -62,25 +62,25 @@ void dns_error_response(char udp_message_buffer[], int received_udp_message_leng
 
             }
             
-            dns_response_buffer[10] = 0x00;     //ARCOUNT
-            dns_response_buffer[11] = 0x01;
+            dns_response_buffer_var[10] = 0x00;     //ARCOUNT
+            dns_response_buffer_var[11] = 0x01;
 
             //Record
-            dns_response_buffer[index + 4] = 0x00;
+            dns_response_buffer_var[index + 4] = 0x00;
 
-            dns_response_buffer[index + 5] = 0x00;
-            dns_response_buffer[index + 6] = 0x29;
+            dns_response_buffer_var[index + 5] = 0x00;
+            dns_response_buffer_var[index + 6] = 0x29;
 
-            dns_response_buffer[index + 7] = 0x04;
-            dns_response_buffer[index + 8] = 0xD2;
+            dns_response_buffer_var[index + 7] = 0x04;
+            dns_response_buffer_var[index + 8] = 0xD2;
 
-            dns_response_buffer[index + 9] = 0x00;
-            dns_response_buffer[index + 10] = 0x00;
-            dns_response_buffer[index + 11] = 0x00;
-            dns_response_buffer[index + 12] = 0x00;
+            dns_response_buffer_var[index + 9] = 0x00;
+            dns_response_buffer_var[index + 10] = 0x00;
+            dns_response_buffer_var[index + 11] = 0x00;
+            dns_response_buffer_var[index + 12] = 0x00;
 
-            dns_response_buffer[index + 13] = 0x00;
-            dns_response_buffer[index + 14] = 0x00;
+            dns_response_buffer_var[index + 13] = 0x00;
+            dns_response_buffer_var[index + 14] = 0x00;
 
             end_of_response_lenght = qname_end_index + 5 + 11;
 
@@ -89,8 +89,8 @@ void dns_error_response(char udp_message_buffer[], int received_udp_message_leng
 
         udp_error_response_limit = 512;
 
-        dns_response_buffer[10] = 0;
-        dns_response_buffer[11] = 0;
+        dns_response_buffer_var[10] = 0;
+        dns_response_buffer_var[11] = 0;
 
         end_of_response_lenght = qname_end_index + 5;
 
@@ -100,11 +100,11 @@ void dns_error_response(char udp_message_buffer[], int received_udp_message_leng
     else {
         uint16_t qdcount_for_response = (udp_message_buffer[4] << 8) & 0x00;
 
-        dns_response_buffer[4] = 0x00;
-        dns_response_buffer[5] = 0x00;
+        dns_response_buffer_var[4] = 0x00;
+        dns_response_buffer_var[5] = 0x00;
 
-        dns_response_buffer[10] = 0x00;     //ARCOUNT
-        dns_response_buffer[11] = 0x00;
+        dns_response_buffer_var[10] = 0x00;     //ARCOUNT
+        dns_response_buffer_var[11] = 0x00;
 
         udp_error_response_limit = 512;
         end_of_response_lenght = 12;
@@ -113,34 +113,34 @@ void dns_error_response(char udp_message_buffer[], int received_udp_message_leng
     }
 
     //DNS Response
-    dns_response_buffer[0] = udp_message_buffer[0];     //ID
-    dns_response_buffer[1] = udp_message_buffer[1];
+    dns_response_buffer_var[0] = udp_message_buffer[0];     //ID
+    dns_response_buffer_var[1] = udp_message_buffer[1];
 
-    dns_response_buffer[2] = qr_for_response | opcode_for_response | rd_for_repsonse;
+    dns_response_buffer_var[2] = qr_for_response | opcode_for_response | rd_for_repsonse;
 
-    dns_response_buffer[3] = cd_for_response | ra_for_response | ad_for_response | z_for_response;
+    dns_response_buffer_var[3] = cd_for_response | ra_for_response | ad_for_response | z_for_response;
 
     //RCODE
-    dns_response_buffer[3] = dns_response_buffer[3] & 0xF0;
-    dns_response_buffer[3] = dns_response_buffer[3] | response_code;
+    dns_response_buffer_var[3] = dns_response_buffer_var[3] & 0xF0;
+    dns_response_buffer_var[3] = dns_response_buffer_var[3] | response_code;
 
-    dns_response_buffer[6] = 0x00;      //ANCOUNT
-    dns_response_buffer[7] = 0x00;
+    dns_response_buffer_var[6] = 0x00;      //ANCOUNT
+    dns_response_buffer_var[7] = 0x00;
 
-    dns_response_buffer[8] = 0x00;      //NSCOUNT
-    dns_response_buffer[9] = 0x00;
+    dns_response_buffer_var[8] = 0x00;      //NSCOUNT
+    dns_response_buffer_var[9] = 0x00;
 
 
 
     if (end_of_response_lenght > udp_error_response_limit) {
         
-        dns_response_buffer[2] = dns_response_buffer[2] | 0x02;     //TC
+        dns_response_buffer_var[2] = dns_response_buffer_var[2] | 0x02;     //TC
 
-        dns_response_buffer[6] = dns_response_buffer[6] & 0x00;
-        dns_response_buffer[7] = dns_response_buffer[7] & 0x00;
+        dns_response_buffer_var[6] = dns_response_buffer_var[6] & 0x00;
+        dns_response_buffer_var[7] = dns_response_buffer_var[7] & 0x00;
 
-        dns_response_buffer[8] = dns_response_buffer[8] & 0x00;
-        dns_response_buffer[9] = dns_response_buffer[9] & 0x00;
+        dns_response_buffer_var[8] = dns_response_buffer_var[8] & 0x00;
+        dns_response_buffer_var[9] = dns_response_buffer_var[9] & 0x00;
 
     }
 
@@ -199,7 +199,7 @@ void cleanup_sockets_func(int tcp_socket, int udp_socket) {
 }
 
 
-int communicate(ProgArgs *args) {
+int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
     if (args->address != NULL) {
 
@@ -369,33 +369,136 @@ int communicate(ProgArgs *args) {
                         char qname[256];
                         int qname_index_write = 0;
 
+                        char qname_log_buffer[256];
+                        int qname_log_buffer_length;
+
+                        bool qname_error_flag = false;
 
                         while (qname_index < received_udp_message_length) {
                             if (udp_message_buffer[qname_index] == 0) {
+
+                                
                                 break;
                             
                             }
                             else {
-                                label_remaining_count = udp_message_buffer[qname_index];
+                                label_remaining_count = udp_message_buffer[qname_index];        //covernut case ked signed char hod
+
 
                                 qname_index++;
 
-                                //malformed kontrola tbd
+                                //malformed kontrola
 
-                                for (; label_remaining_count != 0; label_remaining_count--) {
-                                    qname[qname_index_write] = udp_message_buffer[qname_index];
-                                    qname_index_write++;
-                                    
-                                    qname_index++;
-                                
+                                if (qname_index + label_remaining_count < received_udp_message_length) {
+                                    if (label_remaining_count + qname_index_write < sizeof(qname)) {
+                                        for (; label_remaining_count != 0; label_remaining_count--) {
+                                            qname[qname_index_write] = udp_message_buffer[qname_index];
+
+
+                                            qname_index_write++;
+                                            
+                                            qname_index++;
+                                        
+                                        }
+                                    }
+                                    else {
+                                        dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                        int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                        if (send_eror_response == -1) {
+                                            //ERR
+                                        }
+
+                                        qname_error_flag = true;
+                                        break;
+                                    }
+                                }
+                                else {
+                                    dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                    int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_eror_response == -1) {
+                                        //ERR
+                                    }
+
+                                    qname_error_flag = true;
+                                    break;
                                 }
                             
+
+                                if (qname_index < received_udp_message_length) {
+                                    if (label_remaining_count == 0 && udp_message_buffer[qname_index] == '\0') {
+                                        //PASS
+                                    }
+                                    else {
+                                        if (qname_index_write + 1 < sizeof(qname)) {
+                                            qname[qname_index_write] = '.';
+
+                                            qname_index_write++;
+                                        }
+                                        else {      //Owerflow
+                                            dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                            int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                            if (send_eror_response == -1) {
+                                                //ERR
+                                            }
+                                            
+                                            qname_error_flag = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                else {
+                                    dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                    int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_eror_response == -1) {
+                                        //ERR
+                                    }
+
+                                    qname_error_flag = true;
+                                    break;
+                                }
                             }
+                        }
+
+
+
+                        if (qname_index >= received_udp_message_length){
+                            dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                            int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_eror_response == -1) {
+                                //ERR
+                            }
+
+                            continue;
+                        }
+                        else {
+                            qname_end_index = qname_index;
                         }
 
                         question_parsed = true;
 
                         qname[qname_index_write] = '\0';
+
+                        if (qname_end_index + 4 >= received_udp_message_length) {
+                            dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                            int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+
+                            continue;
+                        }
 
                         int qtype_high_byte = qname_end_index + 1;
                         int qtype_low_byte = qname_end_index + 2;
@@ -505,6 +608,22 @@ int communicate(ProgArgs *args) {
                                 }
                             }
                         }
+
+                        bool result_of_blocklist_validation = validation_blocking_domain_name(qname, blocklist_hashtable);          //Blocklist validation
+                        if (result_of_blocklist_validation == true) {
+                            dns_error_response(udp_message_buffer, received_udp_message_length, 3, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                            int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+
+                            continue;
+                        }
+
+
+
                     }
                 }
             }

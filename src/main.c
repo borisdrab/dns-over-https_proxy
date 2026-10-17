@@ -5,6 +5,8 @@
 #include "cli_params.h"
 #include "communication.h"
 #include "signal_util.h"
+#include "hashtable.h"
+#include "blocklist.h"
 
 volatile sig_atomic_t shutdown_flag = 0;
 
@@ -27,6 +29,9 @@ int main (int argc, char **argv) {
     args.port = 53;
     args.timeout = 3;
 
+    signal(SIGINT, handle_signal_interrupt);
+    signal(SIGTERM, handle_signal_interrupt);
+
     bool occurence_h_result = preprocess_cli(argc, argv);
     int result_of_cli = 0;
 
@@ -38,10 +43,15 @@ int main (int argc, char **argv) {
         return result_of_cli;
     }
 
-    signal(SIGINT, handle_signal_interrupt);
-    signal(SIGTERM, handle_signal_interrupt);
 
-    communicate(&args);
+    Hashtable *blocklist_h_table = hashtable_inicialization();
+
+    processing_file(args.blocklist, args.blocklist_count, blocklist_h_table);
+
+    communicate(&args, blocklist_h_table);
+
+    hashtable_free(blocklist_h_table);
+
 
     return 0;
     
