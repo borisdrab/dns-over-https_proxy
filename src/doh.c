@@ -155,7 +155,7 @@ void *doh_worker(void *worker_data) {
             tcp_response_buffer[0] = (doh_dns_response_length >> 8) & 0x0F;
             tcp_response_buffer[1] = doh_dns_response_length & 0xFF;
 
-            doh_dns_response_buffer[0] = (initial_id >> 8) & 0x0F;
+            doh_dns_response_buffer[0] = (initial_id >> 8) & 0xFF;
             doh_dns_response_buffer[1] = initial_id & 0xFF;
 
             memcpy(tcp_response_buffer + 2, doh_dns_response_buffer, doh_dns_response_length);
@@ -185,8 +185,8 @@ void *doh_worker(void *worker_data) {
 
                 if (doh_dns_response_length <= udp_response_limit) {
 
-                    doh_dns_response_buffer[0] = (doh_dns_response_length << 8) & 0xFF;
-                    doh_dns_response_buffer[1] = doh_dns_response_length & 0xFF;
+                    doh_dns_response_buffer[0] = (initial_id >> 8) & 0xFF;
+                    doh_dns_response_buffer[1] = initial_id & 0xFF;
 
                     send_response_to_client = sendto(worker->socket_fd, doh_dns_response_buffer, doh_dns_response_length, 0, (struct sockaddr *)&worker->client_address, worker->client_addr_len);
 
