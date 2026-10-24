@@ -4,8 +4,11 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
-#include <unistd.h>
 #include <poll.h>
+#include <pthread.h>
+#include <string.h>
+#include <unistd.h>
+#include <time.h>
 
 
 #include "error_codes.h"
@@ -13,6 +16,8 @@
 #include "signal_util.h"
 #include "communication.h"
 #include "blocklist.h"
+#include "doh.h"
+#include "logging.h"
 
 void dns_error_response(char udp_message_buffer[], int received_udp_message_length, enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class, char dns_response_buffer_var[], int *dns_response_length_var) {
 
@@ -159,7 +164,7 @@ int optional_section_record_parser(char udp_message_buffer[], int received_udp_m
                                     
         }
 
-        else if ((((udp_message_buffer[optional_section_index] << 8) | udp_message_buffer[optional_section_index + 1]) >> 14) == 3){
+        else if ((((udp_message_buffer[optional_section_index] << 8) | udp_message_buffer[optional_section_index + 1]) >> 14) == 3){    //kontrola
                                         
             optional_section_index += 2;
 
@@ -193,13 +198,35 @@ int optional_section_record_parser(char udp_message_buffer[], int received_udp_m
 
 void cleanup_sockets_func(int tcp_socket, int udp_socket) {
 
-    close(tcp_socket);
-    close(udp_socket);
+    if (tcp_socket >= 0) {  //aby nebol -1
+        close(tcp_socket);
+    }
 
+    if (udp_socket >= 0) {
+        close(udp_socket);
+    }
+
+}
+
+void delete_socket_fd(struct pollfd socket_fd_poll[], TcpClient tcp_content_clients[], int *socket_count, int socket_number) {
+
+    socket_fd_poll[socket_number] = socket_fd_poll[*socket_count - 1];
+
+    tcp_content_clients[socket_number] = tcp_content_clients[*socket_count - 1];
+
+
+    (*socket_count)--;
+    
 }
 
 
 int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
+
+    int udp_v4_socket_fd = -100;
+    int tcp_v4_socket_fd = -100;
+
+    int udp_v6_socket_fd = -100;
+    int tcp_v6_socket_fd = -100;
 
     if (args->address != NULL) {
 
@@ -208,8 +235,8 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
         if (inet_pton(AF_INET, args->address, &ipv4)) {
 
-            int udp_v4_socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
-            int tcp_v4_socket_fd = socket(AF_INET, SOCK_STREAM, 0);
+            udp_v4_socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
+            tcp_v4_socket_fd = socket(AF_INET, SOCK_STREAM, 0);
 
             if (udp_v4_socket_fd == -1 || tcp_v4_socket_fd == -1) {
 
@@ -260,379 +287,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
             socket_fds[1].fd = udp_v4_socket_fd;
             socket_fds[1].events = POLLIN;
             socket_fds[1].revents = 0;
-
-            
-            while (shutdown_flag == 0) {
-                int poll_result = poll(socket_fds, 2, -1);
-
-                struct sockaddr_in client_address;
-                socklen_t client_addr_len = sizeof(client_address);
-
-                if (poll_result == -1) {
-                    if (shutdown_flag == 1) {
-                        break;
-                    }
-
-                    cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
-                    return EX_UNAVAILABLE;
-                }
-
-                if (socket_fds[0].revents & POLLIN) {
-                    int client_fd = accept(tcp_v4_socket_fd, (struct sockaddr *)&client_address, &client_addr_len);
-
-                    if (client_fd == -1) {
-                        close(tcp_v4_socket_fd);
-
-                        return EX_UNAVAILABLE;
-                    }
-
-                    char tcp_message_buffer[65536];
-
-
-                    int received_tcp_message_length = recv(client_fd, &tcp_message_buffer, sizeof(tcp_message_buffer), 0);
-
-                    if (received_tcp_message_length == -1 ) {
-                        close(client_fd);
-
-                        return EX_UNAVAILABLE;
-                    }
-
-                    if (received_tcp_message_length == 0 ) {
-                        close(client_fd);
-
-                    }
-                }
-
-                if (socket_fds[1].revents & POLLIN) {
-                    struct sockaddr_in client_address;
-                    socklen_t client_addr_len = sizeof(client_address);
-
-                    char udp_message_buffer[65535];
-
-                    int received_udp_message_length = recvfrom(udp_v4_socket_fd, udp_message_buffer, sizeof(udp_message_buffer), 0, (struct sockaddr*)&client_address, &client_addr_len);
-
-                    bool opt_in_response_flag = false;
-
-                    bool question_parsed = false;
-
-                    int qname_index = 12;
-
-                    int qname_end_index = qname_index;
-
-                    bool optional_record_type_flag;
-
-                    uint16_t optional_record_class;
-
-                    char dns_response_buffer_var[999];         //size of the buff
-
-                    int dns_response_length_var;
-
-
-                    if (received_udp_message_length == -1) {
-                        close(udp_v4_socket_fd);
-
-                        return EX_UNAVAILABLE;
-                    }
-
-                    if (received_udp_message_length < 12) { 
-                        continue;
-                    } else {
-                        if ((udp_message_buffer[2] & 0x80) != 0) {
-                            continue;
-                        }
-                        if ((udp_message_buffer[2] & 0x78) != 0) {
-                            dns_error_response(udp_message_buffer, received_udp_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                            int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                            if (send_error_response == -1) {
-                                //ERR
-                                continue;
-                            }
-
-                            //end of query
-                        }
-
-                        uint16_t qdcount_high_shift = udp_message_buffer[4] << 8;
-                        if ((qdcount_high_shift | udp_message_buffer[5]) != 1) {
-                            //invalid -> FOR
-                            continue;
-                        }
-
-                        uint16_t ancount_record_count = ((udp_message_buffer[6] << 8) | udp_message_buffer[7]);
-                        uint16_t nscount_record_count = ((udp_message_buffer[8] << 8) | udp_message_buffer[9]);
-                        uint16_t arcount_record_count = ((udp_message_buffer[10] << 8) | udp_message_buffer[11]);
-
-                        int label_remaining_count;
-                        int qname_index = 12;
-
-                        char qname[256];
-                        int qname_index_write = 0;
-
-                        char qname_log_buffer[256];
-                        int qname_log_buffer_length;
-
-                        bool qname_error_flag = false;
-
-                        while (qname_index < received_udp_message_length) {
-                            if (udp_message_buffer[qname_index] == 0) {
-
-                                
-                                break;
-                            
-                            }
-                            else {
-                                label_remaining_count = udp_message_buffer[qname_index];        //covernut case ked signed char hod
-
-
-                                qname_index++;
-
-                                //malformed kontrola
-
-                                if (qname_index + label_remaining_count < received_udp_message_length) {
-                                    if (label_remaining_count + qname_index_write < sizeof(qname)) {
-                                        for (; label_remaining_count != 0; label_remaining_count--) {
-                                            qname[qname_index_write] = udp_message_buffer[qname_index];
-
-
-                                            qname_index_write++;
-                                            
-                                            qname_index++;
-                                        
-                                        }
-                                    }
-                                    else {
-                                        dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                                        int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                        if (send_eror_response == -1) {
-                                            //ERR
-                                        }
-
-                                        qname_error_flag = true;
-                                        break;
-                                    }
-                                }
-                                else {
-                                    dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                                    int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                    if (send_eror_response == -1) {
-                                        //ERR
-                                    }
-
-                                    qname_error_flag = true;
-                                    break;
-                                }
-                            
-
-                                if (qname_index < received_udp_message_length) {
-                                    if (label_remaining_count == 0 && udp_message_buffer[qname_index] == '\0') {
-                                        //PASS
-                                    }
-                                    else {
-                                        if (qname_index_write + 1 < sizeof(qname)) {
-                                            qname[qname_index_write] = '.';
-
-                                            qname_index_write++;
-                                        }
-                                        else {      //Owerflow
-                                            dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                                            int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                            if (send_eror_response == -1) {
-                                                //ERR
-                                            }
-                                            
-                                            qname_error_flag = true;
-                                            break;
-                                        }
-                                    }
-                                }
-                                else {
-                                    dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                                    int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                    if (send_eror_response == -1) {
-                                        //ERR
-                                    }
-
-                                    qname_error_flag = true;
-                                    break;
-                                }
-                            }
-                        }
-
-
-
-                        if (qname_index >= received_udp_message_length){
-                            dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                            int send_eror_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                            if (send_eror_response == -1) {
-                                //ERR
-                            }
-
-                            continue;
-                        }
-                        else {
-                            qname_end_index = qname_index;
-                        }
-
-                        question_parsed = true;
-
-                        qname[qname_index_write] = '\0';
-
-                        if (qname_end_index + 4 >= received_udp_message_length) {
-                            dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                            int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                            if (send_error_response == -1) {
-                                //ERR
-                            }
-
-                            continue;
-                        }
-
-                        int qtype_high_byte = qname_end_index + 1;
-                        int qtype_low_byte = qname_end_index + 2;
-
-                        int qclass_high_byte = qname_end_index + 3;
-                        int qclass_low_byte = qname_end_index + 4;
-
-                        uint16_t qtype_full = (udp_message_buffer[qtype_high_byte] << 8) | udp_message_buffer[qtype_low_byte];
-
-                        uint16_t qclass_full = (udp_message_buffer[qclass_high_byte] << 8) | udp_message_buffer[qclass_low_byte];
-
-
-                        if (qtype_full == 251 || qtype_full == 252) {
-
-                            dns_error_response(udp_message_buffer, received_udp_message_length, 5, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                            int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                            if (send_error_response == -1) {
-                                //ERR
-                                continue;
-                            }
-
-                            //end of query
-                        }
-
-                        if (qclass_full != 1) {
-
-                            dns_error_response(udp_message_buffer, received_udp_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                             int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                            if (send_error_response == -1) {
-                                //ERR
-                                continue;
-                            }
-
-                            //end of query
-                        }
-
-
-
-                        int optional_section_index = qname_end_index + 5;
-                        int opt_record_number = 0;
-
-                        for (int index = 0; index < ancount_record_count; index++) {
-                            optional_section_index = optional_section_record_parser(udp_message_buffer, received_udp_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
-
-                            if (optional_record_type_flag == true) {
-                              dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                              int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                if (send_error_response == -1) {
-                                    //ERR
-                                    continue;
-                                }
-
-                                //end of query
-                            
-                            }
-                        }
-
-                        for (int jndex = 0; jndex < nscount_record_count; jndex++) {
-                            optional_section_index = optional_section_record_parser(udp_message_buffer, received_udp_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
-
-                            if (optional_record_type_flag ==true) {
-                                
-                                dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                                int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-                            
-                                if (send_error_response == -1) {
-                                    //ERR
-                                    continue;
-                                }
-
-                                //end of query
-                            }
-                        }
-                        
-                        for (int kndex = 0; kndex < arcount_record_count; kndex++) {
-                            bool optional_root_name = (udp_message_buffer[optional_section_index] == 0);
-
-                            optional_section_index = optional_section_record_parser(udp_message_buffer, received_udp_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
-
-                            if (optional_record_type_flag == true) {
-                                opt_record_number++;
-
-                                if (optional_root_name == false) {
-                                    dns_error_response(udp_message_buffer, received_udp_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                                    int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                    if (send_error_response == -1) {
-                                        //ERR
-                                        continue;
-                                    }
-
-                                    //end of query
-                                }
-
-                                if (opt_record_number == 1) {
-                                    opt_in_response_flag = true;
-                                    //Valid
-
-                                }
-                            }
-                        }
-
-                        bool result_of_blocklist_validation = validation_blocking_domain_name(qname, blocklist_hashtable);          //Blocklist validation
-                        if (result_of_blocklist_validation == true) {
-                            dns_error_response(udp_message_buffer, received_udp_message_length, 3, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
-
-                            int send_error_response = sendto(udp_v4_socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                            if (send_error_response == -1) {
-                                //ERR
-                            }
-
-                            continue;
-                        }
-
-
-
-                    }
-                }
-            }
         }
 
         else if (inet_pton(AF_INET6, args->address, &ipv6)){
 
-            int udp_v6_socket_fd = socket(AF_INET6, SOCK_DGRAM, 0);
-            int tcp_v6_socket_fd = socket(AF_INET6, SOCK_STREAM, 0);
+            udp_v6_socket_fd = socket(AF_INET6, SOCK_DGRAM, 0);
+            tcp_v6_socket_fd = socket(AF_INET6, SOCK_STREAM, 0);
 
             if (udp_v6_socket_fd == -1 || tcp_v6_socket_fd == -1) {
 
@@ -654,6 +314,13 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
             bind_v6_addr.sin6_port = htons(args->port);
 
+            int ipaddress_v6_only = 1;
+
+            if (setsockopt(udp_v6_socket_fd, IPPROTO_IPV6, IPV6_V6ONLY, &ipaddress_v6_only, sizeof(ipaddress_v6_only)) == -1) {
+                cleanup_sockets_func(tcp_v6_socket_fd, udp_v6_socket_fd);
+
+                return EX_UNAVAILABLE;
+            }
 
 
             int udp_v6_bind_res = bind(udp_v6_socket_fd,(struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
@@ -663,6 +330,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                 return EX_UNAVAILABLE;
             }
 
+
+            if (setsockopt(tcp_v6_socket_fd, IPPROTO_IPV6, IPV6_V6ONLY, &ipaddress_v6_only, sizeof(ipaddress_v6_only)) == -1) {
+                cleanup_sockets_func(tcp_v6_socket_fd, udp_v6_socket_fd);
+
+                return EX_UNAVAILABLE;
+            }
 
             int tcp_v6_bind_res = bind(tcp_v6_socket_fd, (struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
             if (tcp_v6_bind_res == -1) {
@@ -683,15 +356,14 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
         else {
             return EX_UNAVAILABLE;
         }
-
     } 
 
     else {
         struct in_addr ipv4;
         struct in6_addr ipv6;
 
-        int udp_v4_socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
-        int udp_v6_socket_fd = socket(AF_INET6, SOCK_DGRAM, 0);
+        udp_v4_socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
+        udp_v6_socket_fd = socket(AF_INET6, SOCK_DGRAM, 0);
 
         if (udp_v4_socket_fd == -1 || udp_v6_socket_fd == -1) {
 
@@ -701,8 +373,8 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
             return EX_UNAVAILABLE;
         }
 
-        int tcp_v4_socket_fd = socket(AF_INET, SOCK_STREAM, 0);
-        int tcp_v6_socket_fd = socket(AF_INET6, SOCK_STREAM, 0);
+        tcp_v4_socket_fd = socket(AF_INET, SOCK_STREAM, 0);
+        tcp_v6_socket_fd = socket(AF_INET6, SOCK_STREAM, 0);
 
         if (tcp_v4_socket_fd == -1 || tcp_v6_socket_fd == -1) {
 
@@ -729,6 +401,26 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
         bind_v4_addr.sin_port = htons(args->port);
         bind_v6_addr.sin6_port = htons(args->port);
 
+        int ipaddress_v6_only = 1;
+
+        int udp_v4_bind_res = bind(udp_v4_socket_fd, (struct sockaddr *) &bind_v4_addr, sizeof(bind_v4_addr));
+        if (udp_v4_bind_res == -1) {
+            close(udp_v4_socket_fd);
+
+            return EX_UNAVAILABLE;
+        }
+
+        int tcp_v4_bind_res = bind(tcp_v4_socket_fd, (struct sockaddr *) &bind_v4_addr, sizeof(bind_v4_addr));
+        if (tcp_v4_bind_res == -1) {
+            close(tcp_v4_socket_fd);
+
+            return EX_UNAVAILABLE;
+        } 
+
+        if (setsockopt(udp_v6_socket_fd, IPPROTO_IPV6, IPV6_V6ONLY, &ipaddress_v6_only, sizeof(ipaddress_v6_only)) == -1) {
+            cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
+            return EX_UNAVAILABLE;
+        }
 
         int udp_v6_bind_res = bind(udp_v6_socket_fd,(struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
         if (udp_v6_bind_res == -1) {
@@ -737,6 +429,10 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
             return EX_UNAVAILABLE;
         }
 
+        if (setsockopt(tcp_v6_socket_fd, IPPROTO_IPV6, IPV6_V6ONLY, &ipaddress_v6_only, sizeof(ipaddress_v6_only)) == -1) {
+            cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
+            return EX_UNAVAILABLE;
+        }
 
         int tcp_v6_bind_res = bind(tcp_v6_socket_fd, (struct sockaddr *) &bind_v6_addr, sizeof(bind_v6_addr));
         if (tcp_v6_bind_res == -1) {
@@ -760,10 +456,1257 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
             return EX_UNAVAILABLE;
         }
-
-        cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
-        cleanup_sockets_func(tcp_v6_socket_fd, udp_v6_socket_fd);
     }
+
+    struct pollfd socket_fd_poll[505];          //zaevidovat v readme
+    int socket_count = 0;
+
+    if (udp_v4_socket_fd >= 0) {
+        socket_fd_poll[socket_count].fd = udp_v4_socket_fd;
+        socket_fd_poll[socket_count].events = POLLIN;
+        socket_count++;
+    }
+
+    if (tcp_v4_socket_fd >= 0) {
+        socket_fd_poll[socket_count].fd = tcp_v4_socket_fd;
+        socket_fd_poll[socket_count].events = POLLIN;
+        socket_count++;
+    }
+
+    if (udp_v6_socket_fd >= 0) {
+        socket_fd_poll[socket_count].fd = udp_v6_socket_fd;
+        socket_fd_poll[socket_count].events = POLLIN;
+        socket_count++;
+    }
+
+    if (tcp_v6_socket_fd >= 0) {
+        socket_fd_poll[socket_count].fd = tcp_v6_socket_fd;
+        socket_fd_poll[socket_count].events = POLLIN;
+        socket_count++;
+    }
+
+
+    TcpClient *tcp_content_clients = malloc(505 * sizeof(TcpClient));
+
+
+    while (shutdown_flag == 0) {
+
+        for (int index_of_tcp_client = 4; index_of_tcp_client < socket_count; index_of_tcp_client++) {
+            if (difftime(time(NULL), tcp_content_clients[index_of_tcp_client].interval_from_last_change) >= 10) {
+                close(socket_fd_poll[index_of_tcp_client].fd);
+
+                delete_socket_fd(socket_fd_poll, tcp_content_clients, &socket_count, index_of_tcp_client);
+
+                index_of_tcp_client--;
+            }
+        }
+
+        int poll_result = poll(socket_fd_poll, socket_count, -1);
+
+        if (poll_result == -1) {
+            if (shutdown_flag == 1) {
+                break;
+            }
+
+            cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
+            cleanup_sockets_func(tcp_v6_socket_fd, udp_v6_socket_fd);
+
+            return EX_UNAVAILABLE;
+        }
+
+
+        for (int index_socket_fd_poll_buffer = 0; index_socket_fd_poll_buffer < socket_count; index_socket_fd_poll_buffer++) {
+
+            char dns_message_buffer[65535];
+            int received_dns_message_length;
+
+            bool question_parsed;
+            int qname_index;
+            char qname[256];
+            int qname_end_index;
+            bool opt_in_response_flag;
+            bool optional_record_type_flag;
+            uint16_t optional_record_class;
+
+            char qname_log_buffer[256];
+            int qname_log_buffer_length;
+
+            char dns_response_buffer_var[999];         //size of the buff
+            int dns_response_length_var;
+
+            struct sockaddr_storage client_address;
+            socklen_t client_addr_len = sizeof(client_address);
+
+            int client_socket_fd;
+
+            bool tcp_client_flag = false;
+
+            uint16_t size_of_received_stream;
+
+            uint8_t size_of_stream_high;
+            uint8_t size_of_stream_low;
+
+            bool stop_processing_message_flag = false;
+
+            if (!(socket_fd_poll[index_socket_fd_poll_buffer].revents & POLLIN)) {
+                continue;
+            }
+
+            if ((socket_fd_poll[index_socket_fd_poll_buffer].fd == udp_v4_socket_fd) || (socket_fd_poll[index_socket_fd_poll_buffer].fd == udp_v6_socket_fd))  {
+                if (socket_fd_poll[index_socket_fd_poll_buffer].revents & POLLIN) {
+
+
+                    received_dns_message_length = recvfrom(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_message_buffer, sizeof(dns_message_buffer), 0, (struct sockaddr*)&client_address, &client_addr_len);
+
+                    if (received_dns_message_length == -1) {
+                        close(tcp_v4_socket_fd);
+                        close(udp_v6_socket_fd);
+
+
+                        return EX_UNAVAILABLE;
+                    }
+
+                }
+            }
+
+            else if ((socket_fd_poll[index_socket_fd_poll_buffer].fd == tcp_v4_socket_fd) || (socket_fd_poll[index_socket_fd_poll_buffer].fd == tcp_v6_socket_fd)) {
+                if (socket_fd_poll[index_socket_fd_poll_buffer].revents & POLLIN) {
+
+                    client_socket_fd = accept(socket_fd_poll[index_socket_fd_poll_buffer].fd, (struct sockaddr *)&client_address, &client_addr_len);
+
+                    if (client_socket_fd == -1) {
+                        close(tcp_v4_socket_fd);
+                        close(tcp_v6_socket_fd);
+
+                        return EX_UNAVAILABLE;
+                    }
+
+                    tcp_content_clients[socket_count].interval_from_last_change = time(NULL);
+
+                    if (socket_count < 505) {
+                        socket_fd_poll[socket_count].fd = client_socket_fd;
+                        socket_fd_poll[socket_count].events = POLLIN;
+
+                        tcp_content_clients[socket_count].received_messages_bytes_count = 0;
+                        tcp_content_clients[socket_count].client_address = client_address;
+
+                        socket_count++;
+                    }
+                    else {
+                        close(socket_fd_poll[socket_count].fd);
+                    }
+
+                    continue;
+
+                }
+            }
+
+            else {
+                tcp_client_flag = true;
+
+                client_address = tcp_content_clients[index_socket_fd_poll_buffer].client_address;
+
+                received_dns_message_length = recv(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count + tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer, sizeof(tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer) - tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count, 0);
+
+                tcp_content_clients[index_socket_fd_poll_buffer].interval_from_last_change = time(NULL);
+
+                if (received_dns_message_length == -1 ) {
+                    // sirsia kontrola
+
+                    close(socket_fd_poll[index_socket_fd_poll_buffer].fd);
+
+                    delete_socket_fd(socket_fd_poll, tcp_content_clients, &socket_count, index_socket_fd_poll_buffer);
+
+                    return EX_UNAVAILABLE;
+
+                }
+
+                if (received_dns_message_length == 0 ) {
+                    close(socket_fd_poll[index_socket_fd_poll_buffer].fd);
+
+                    delete_socket_fd(socket_fd_poll, tcp_content_clients, &socket_count, index_socket_fd_poll_buffer);
+
+                    index_socket_fd_poll_buffer--;
+                    continue;
+
+                }
+
+                if (received_dns_message_length > 0) {
+                    tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count += received_dns_message_length;
+                }
+
+
+                else {
+                    continue;
+                }
+
+            }
+
+
+            while (stop_processing_message_flag != true) {
+
+                question_parsed = false;
+                qname_index = 12;
+
+                qname_end_index = 0;
+                opt_in_response_flag = false;
+                optional_record_type_flag = false;
+                optional_record_class = 0;
+
+                qname_log_buffer_length = 0;
+
+
+                if (tcp_client_flag == true) {
+
+                    char tcp_response_buffer[2 + dns_response_length_var];
+
+                    received_dns_message_length = 0;
+
+                    if (tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count >= 2) {
+                        size_of_stream_high = tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer[0];
+                        size_of_stream_low = tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer[1];
+
+                    } 
+                    else {
+                        break;
+                    }
+
+                    size_of_received_stream = ((size_of_stream_high << 8) | size_of_stream_low);
+
+                    if (tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count >= 2 + size_of_received_stream) {
+                        memcpy(dns_message_buffer, tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer + 2, size_of_received_stream);
+
+                        received_dns_message_length = size_of_received_stream;
+
+                        int remaining_part_of_tcp_buf = tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count - (2 + size_of_received_stream);
+
+                        int size_of_second_message = size_of_received_stream + 2;
+                        int bytes_to_transfer = tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count - size_of_second_message;
+
+                        memmove(tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer, tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer + size_of_second_message, bytes_to_transfer);
+
+                        tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count = remaining_part_of_tcp_buf;
+                    }
+                    else {
+                        break;
+                    }
+                }
+                else {
+                    stop_processing_message_flag = true;    //udp message
+                }
+
+
+                if (received_dns_message_length < 12) { 
+
+                    log_dns_query_for_client((struct sockaddr_storage *)&client_address, qname, 0, "dropped", 0, question_parsed, qname_log_buffer, 0);
+                    continue;
+
+                } else {
+                    if ((dns_message_buffer[2] & 0x80) != 0) {
+
+                        log_dns_query_for_client((struct sockaddr_storage *)&client_address, qname, 0, "dropped", 0, question_parsed, qname_log_buffer, 0);
+                        continue;
+
+                    }
+                    if ((dns_message_buffer[2] & 0x78) != 0) {
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+
+                            if (tcp_client_flag == true) {
+                                char tcp_response_buffer[2 + dns_response_length_var];
+
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                int send_error_response_receiving_amount = 0;
+
+
+                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                    if (send_error_response_receiving_amount == -1) {
+                                        //ERR
+                                    }
+
+                                }
+                            }
+                            else {
+                                int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                if (send_error_response == -1) {
+                                    //ERR
+                                }
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr_storage *)&client_address, qname, 0, "invalid", 4, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;
+
+                        //end of query
+                    }
+
+                    uint16_t qdcount_high_shift = dns_message_buffer[4] << 8;
+                    if ((qdcount_high_shift | dns_message_buffer[5]) != 1) {
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, 0, "invalid", 1, question_parsed, qname_log_buffer, 0);
+
+                        continue;
+                    }
+
+                    uint16_t ancount_record_count = ((dns_message_buffer[6] << 8) | dns_message_buffer[7]);
+                    uint16_t nscount_record_count = ((dns_message_buffer[8] << 8) | dns_message_buffer[9]);
+                    uint16_t arcount_record_count = ((dns_message_buffer[10] << 8) | dns_message_buffer[11]);
+
+                    int label_remaining_count;
+
+                    int qname_index_write = 0;
+
+                    bool qname_error_flag = false;
+
+
+                    while (qname_index < received_dns_message_length) {
+                        if (dns_message_buffer[qname_index] == 0) {
+
+                            qname_log_buffer[qname_index - 12] = dns_message_buffer[qname_index];
+                            qname_log_buffer_length = qname_index - 12 + 1;
+
+                            qname_end_index = qname_index;
+                            
+                            break;
+                        
+                        }
+                        else {
+                            label_remaining_count = dns_message_buffer[qname_index];        //covernut case ked signed char hod
+
+                            qname_log_buffer[qname_index - 12] = dns_message_buffer[qname_index];
+
+                            qname_index++;
+
+                            //malformed kontrola
+
+                            if (qname_index + label_remaining_count < received_dns_message_length) {
+                                if (label_remaining_count + qname_index_write < sizeof(qname)) {
+                                    for (; label_remaining_count != 0; label_remaining_count--) {
+                                        qname[qname_index_write] = dns_message_buffer[qname_index];
+
+                                        qname_log_buffer[qname_index - 12] = dns_message_buffer[qname_index];
+
+                                        qname_index_write++;
+                                        
+                                        qname_index++;
+                                    
+                                    }
+                                }
+                                else {
+                                    dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                    if (tcp_client_flag == true) {
+                                        char tcp_response_buffer[2 + dns_response_length_var];
+
+                                        tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                        tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                        memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                        int send_error_response_receiving_amount = 0;
+
+
+                                        while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                            send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                            
+                                            if (send_error_response_receiving_amount == -1) {
+                                                //ERR
+                                            }
+
+                                        }
+                                    }
+                                    else {
+                                        int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                        if (send_eror_response == -1) {
+                                            //ERR
+                                        }
+
+                                    }
+
+                                    qname_error_flag = true;
+                                    break;
+                                }
+                            }
+                            else {
+                                dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+
+                                if (tcp_client_flag == true) {
+                                    char tcp_response_buffer[2 + dns_response_length_var];
+
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                    memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                    int send_error_response_receiving_amount = 0;
+
+
+                                    while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                        send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                        if (send_error_response_receiving_amount == -1) {
+                                            //ERR
+                                        }
+
+                                    }
+                                }
+                                else {
+                                    int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_eror_response == -1) {
+                                        //ERR
+                                    }
+                                }
+
+                                qname_error_flag = true;
+                                break;
+                            }
+                        
+
+                            if (qname_index < received_dns_message_length) {
+                                if (label_remaining_count == 0 && dns_message_buffer[qname_index] == '\0') {
+                                    //PASS
+                                }
+                                else {
+                                    if (qname_index_write + 1 < sizeof(qname)) {
+                                        qname[qname_index_write] = '.';
+
+                                        qname_index_write++;
+                                    }
+                                    else {      //Owerflow
+                                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                        if (tcp_client_flag == true) {
+                                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                            int send_error_response_receiving_amount = 0;
+
+
+                                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                                if (send_error_response_receiving_amount == -1) {
+                                                    //ERR
+                                                }
+
+                                            }
+                                        }
+                                        else {
+                                            int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                            if (send_eror_response == -1) {
+                                                //ERR
+                                            }
+                                        }
+                                        
+                                        qname_error_flag = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            else {
+                                dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                if (tcp_client_flag == true) {
+                                    char tcp_response_buffer[2 + dns_response_length_var];
+
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                    memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                    int send_error_response_receiving_amount = 0;
+
+
+                                    while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                        send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                        if (send_error_response_receiving_amount == -1) {
+                                            //ERR
+                                        }
+
+                                    }
+                                }
+                                else {
+                                    int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_eror_response == -1) {
+                                        //ERR
+                                    }
+                                }
+
+                                qname_error_flag = true;
+                                break;
+                            }
+
+                            if (qname_index >= received_dns_message_length){
+                                dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                if (tcp_client_flag == true) {
+                                    char tcp_response_buffer[2 + dns_response_length_var];
+
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                    memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                    int send_error_response_receiving_amount = 0;
+
+
+                                    while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                        send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                        if (send_error_response_receiving_amount == -1) {
+                                            //ERR
+                                        }
+
+                                    }
+                                }
+                                else {    
+                                    int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_eror_response == -1) {
+                                        //ERR
+                                    }
+                                }
+
+                                qname_error_flag = true;
+                                break;
+                            }
+
+                            question_parsed = true;
+
+                            qname[qname_index_write] = '\0';
+                        }
+                    }
+
+                    if (qname_error_flag == true) {
+                        continue;
+                    }
+
+                    if (qname_end_index == 0) {
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+                                
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr_storage *)&client_address, qname, 0, "invalid", 1, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;
+                    }
+
+                    if (qname_end_index + 4 >= received_dns_message_length) {
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr_storage *)&client_address, qname, 0, "invalid", 1, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;
+                    }
+
+                    int qtype_high_byte = qname_end_index + 1;
+                    int qtype_low_byte = qname_end_index + 2;
+
+                    int qclass_high_byte = qname_end_index + 3;
+                    int qclass_low_byte = qname_end_index + 4;
+
+                    uint16_t qtype_full = (dns_message_buffer[qtype_high_byte] << 8) | dns_message_buffer[qtype_low_byte];
+
+                    uint16_t qclass_full = (dns_message_buffer[qclass_high_byte] << 8) | dns_message_buffer[qclass_low_byte];
+
+
+                    if (qtype_full == 251 || qtype_full == 252) {
+
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 5, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "invalid", 5, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+
+                        continue;
+                        //end of query
+                    }
+
+                    if (qclass_full != 1) {
+
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+                            
+                            if (tcp_client_flag == true) {
+                                char tcp_response_buffer[2 + dns_response_length_var];
+
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                int send_error_response_receiving_amount = 0;
+
+
+                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                    if (send_error_response_receiving_amount == -1) {
+                                        //ERR
+                                    }
+
+                                }
+                            }
+                            else {
+                                int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                if (send_error_response == -1) {
+                                    //ERR
+                                }
+                            }
+
+                        }
+
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "invalid", 4, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;
+                        //end of query
+                    }
+
+                    int optional_section_index = qname_end_index + 5;
+                    int opt_record_number = 0;
+
+                    bool optional_section_error_flag = false;
+
+                    for (int index = 0; index < ancount_record_count; index++) {
+                        optional_section_index = optional_section_record_parser(dns_message_buffer, received_dns_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
+
+                        //kontrola optional_sec_index
+
+                        if (optional_record_type_flag == true) {
+                            dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                            if (tcp_client_flag == true) {
+                                char tcp_response_buffer[2 + dns_response_length_var];
+
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                int send_error_response_receiving_amount = 0;
+
+
+                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+
+                                    if (send_error_response_receiving_amount == -1) {
+                                        //ERR
+                                    }
+
+                                }
+                            }
+                            else {
+                                int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                if (send_error_response == -1) {
+                                    //ERR
+                                }
+                            }
+
+                            //end of query
+                            optional_section_error_flag = true;
+                            break;
+                        }
+                    }
+
+                    if (optional_section_error_flag == true) {
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "invalid", 1, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;;
+                    }
+
+                    for (int jndex = 0; jndex < nscount_record_count; jndex++) {
+                        optional_section_index = optional_section_record_parser(dns_message_buffer, received_dns_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
+
+                        if (optional_record_type_flag ==true) {
+                            
+                            dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                            if (tcp_client_flag == true) {
+                                char tcp_response_buffer[2 + dns_response_length_var];
+
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                int send_error_response_receiving_amount = 0;
+
+
+                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                    if (send_error_response_receiving_amount == -1) {
+                                        //ERR
+                                    }
+
+                                }
+                            }
+                            else {
+                                int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+                            
+                                if (send_error_response == -1) {
+                                    //ERR
+                                }
+                            }
+
+                            //end of query
+                            optional_section_error_flag = true;
+                            break;
+                        }
+                    }
+
+                    if (optional_section_error_flag == true) {
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "invalid", 1, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;
+                    }
+                    
+                    for (int kndex = 0; kndex < arcount_record_count; kndex++) {
+                        bool optional_root_name = (dns_message_buffer[optional_section_index] == 0);            //kontrola
+
+                        optional_section_index = optional_section_record_parser(dns_message_buffer, received_dns_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
+
+                        if (optional_record_type_flag == true) {
+                            opt_record_number++;
+
+                            if (optional_root_name == false) {
+                                dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                if (tcp_client_flag == true) {
+                                    char tcp_response_buffer[2 + dns_response_length_var];
+
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                    memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                    int send_error_response_receiving_amount = 0;
+
+
+                                    while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                        send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                        
+
+                                        if (send_error_response_receiving_amount == -1) {
+                                            //ERR
+                                        }
+
+                                    }
+                                }
+                                else {
+                                    int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_error_response == -1) {
+                                        //ERR
+                                    }
+                                }
+
+                                //end of query
+                                optional_section_error_flag = true;
+                                break;
+                            }
+
+                            if (opt_record_number == 1) {
+                                opt_in_response_flag = true;
+                                //Valid
+                            }
+                            else {
+                                dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag ,optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                                if (tcp_client_flag == true) {
+                                    char tcp_response_buffer[2 + dns_response_length_var];
+
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                    memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                    int send_error_response_receiving_amount = 0;
+
+
+                                    while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                        send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                        if (send_error_response_receiving_amount == -1) {
+                                            //ERR
+                                        }
+
+                                    }
+                                }
+                                else {
+                                    int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_error_response == -1) {
+                                        //ERR
+                                    }
+                                }
+
+                                optional_section_error_flag = true;
+                                break;
+                                
+                            }
+                        }
+                    }
+
+                    if (optional_section_error_flag == true) {
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "invalid", 1, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;
+                    }
+
+                    bool result_of_blocklist_validation = validation_blocking_domain_name(qname, blocklist_hashtable);          //Blocklist validation
+                    if (result_of_blocklist_validation == true) {
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 3, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "blocked", 3, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;
+                    }
+
+                    ParalWorker *worker = malloc(sizeof(ParalWorker));
+
+                    if (worker == NULL) {
+                        //ERR
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+
+                            if (tcp_client_flag == true) {
+                                char tcp_response_buffer[2 + dns_response_length_var];
+
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                int send_error_response_receiving_amount = 0;
+
+
+                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                    if (send_error_response_receiving_amount == -1) {
+                                        //ERR
+                                    }
+
+                                }
+                            }
+                            else {
+                                if (tcp_client_flag == true) {
+                                    char tcp_response_buffer[2 + dns_response_length_var];
+
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                    memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                    int send_error_response_receiving_amount = 0;
+
+
+                                    while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                        send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                        if (send_error_response_receiving_amount == -1) {
+                                            //ERR
+                                        }
+
+                                    }
+                                }
+                                else {
+                                    int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                    if (send_error_response == -1) {
+                                        //ERR
+                                    }
+                                }
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "forwarded", 2, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        continue;
+                    }
+
+                    worker->dns_query_length = received_dns_message_length;
+                    worker->doh_url = args->doh_url;
+                    worker->timeout_for_response = args->timeout;
+                    worker->tls_certificate_flag = !args->insecure;
+
+                    worker->dns_query_buffer = malloc(received_dns_message_length);
+
+                    if (worker->dns_query_buffer == NULL) {
+                        //ERR
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "forwarded", 2, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        free(worker);
+
+                        continue;
+                    }
+
+                    memcpy(worker->dns_query_buffer, dns_message_buffer, received_dns_message_length);
+
+                    memcpy(&worker->client_address, &client_address, client_addr_len);
+
+                    worker->client_addr_len = client_addr_len;
+                    worker->socket_fd = socket_fd_poll[index_socket_fd_poll_buffer].fd;
+                    worker->is_tcp_flag = tcp_client_flag;
+
+                    worker->qname_end_index = qname_end_index;
+                    worker->question_parsed = question_parsed;
+                    worker->opt_in_response_flag = opt_in_response_flag;
+                    worker->optional_record_type_flag = optional_record_type_flag;
+                    worker->optional_record_class = optional_record_class;
+
+                    //logging
+                    memcpy(worker->qname, qname, strlen(qname) + 1);
+
+                    worker->qtype_full = qtype_full;
+
+                    memcpy(worker->qname_log_buffer, qname_log_buffer, qname_log_buffer_length);
+                    worker->qname_log_buffer_length = qname_log_buffer_length;
+
+                    pthread_t doh_worker_thread;
+                    
+                    int born_of_thread = pthread_create(&doh_worker_thread, NULL, doh_worker, worker);
+
+                    if (born_of_thread != 0) {
+                        //ERR
+                        dns_error_response(dns_message_buffer, received_dns_message_length, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                        if (tcp_client_flag == true) {
+                            char tcp_response_buffer[2 + dns_response_length_var];
+
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                            memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                            int send_error_response_receiving_amount = 0;
+
+
+                            while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                if (send_error_response_receiving_amount == -1) {
+                                    //ERR
+                                }
+
+                            }
+                        }
+                        else {
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                            if (send_error_response == -1) {
+                                //ERR
+                            }
+                        }
+
+                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "forwarded", 2, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                        free(worker->dns_query_buffer);
+                        free(worker);
+
+                        continue;
+                    }
+
+                    int reuslt_of_freeing_resources = pthread_detach(doh_worker_thread);
+
+                    if (reuslt_of_freeing_resources != 0) {
+                        //ERR
+                    }
+                    //kontrola
+
+                }
+            }
+        }
+    }
+
+    cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
+    cleanup_sockets_func(tcp_v6_socket_fd, udp_v6_socket_fd);
 
     return 0;
 
