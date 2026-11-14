@@ -23,6 +23,7 @@ int main (int argc, char **argv) {
     args.doh_url = NULL;
     args.address = NULL;
     args.zone = NULL;
+    args.zone_count = 0;
     args.blocklist = NULL;
     args.blocklist_count = 0;
     args.insecure = false;
@@ -38,6 +39,9 @@ int main (int argc, char **argv) {
     if (occurence_h_result == false) {
         result_of_cli = process_cli(argc, argv, &args);
     }
+    else {
+        return 0;
+    }
 
     if (result_of_cli != 0) {
         return result_of_cli;
@@ -46,13 +50,19 @@ int main (int argc, char **argv) {
 
     Hashtable *blocklist_h_table = hashtable_inicialization();
 
-    processing_file(args.blocklist, args.blocklist_count, blocklist_h_table);
+    if (blocklist_h_table == NULL) {
+        return EX_OSERR;
+    }
 
-    communicate(&args, blocklist_h_table);
+    int blocklist_process_result = processing_file(args.blocklist, args.blocklist_count, blocklist_h_table);
+    if (blocklist_process_result != 0) {
+        hashtable_free(blocklist_h_table);
+        return blocklist_process_result;
+    }
 
-    hashtable_free(blocklist_h_table);
+    int main_process_result = communicate(&args, blocklist_h_table);
 
 
-    return 0;
+    return main_process_result;
     
 }

@@ -43,6 +43,7 @@ typedef struct {
     uint16_t optional_record_class;
     char qname[256];
     uint16_t qtype_full;
+    uint16_t qclass_full;
     char qname_log_buffer[256];
     int qname_log_buffer_length;
 

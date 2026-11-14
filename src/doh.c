@@ -2,6 +2,8 @@
 #include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <ctype.h>
 
 #include "communication.h"
 #include "logging.h"
@@ -30,13 +32,12 @@ static size_t process_doh_response(char *piece_of_data, size_t size_of_element, 
         return received_bytes;
 
     }
-
     return 0;
     
 }
 
 
-int doh_communication(char dns_query_buffer[], int dns_query_length, char *doh_url, int timeout_for_response, bool tls_cert_flag, char *doh_dns_response_buffer, int *doh_dns_response_length)  {
+int doh_communication(char dns_query_buffer[], int dns_query_length, char *doh_url, int timeout_for_response, bool tls_cert_flag, char *doh_dns_response_buffer, int *doh_dns_response_length, char *qname_query_buffer, uint16_t qtype_query, uint16_t qclass_query)  {
 
 
     UserData personal_data;
@@ -48,8 +49,8 @@ int doh_communication(char dns_query_buffer[], int dns_query_length, char *doh_u
 
         curl_easy_setopt(curl, CURLOPT_URL, doh_url);
         curl_easy_setopt(curl, CURLOPT_POST, 1L);
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, dns_query_buffer);
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, dns_query_length);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, (char *)dns_query_buffer);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)dns_query_length);
 
         struct curl_slist *sending_httpheader_list = NULL;
 
@@ -64,21 +65,28 @@ int doh_communication(char dns_query_buffer[], int dns_query_length, char *doh_u
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, process_doh_response);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &personal_data);
 
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_for_response);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)timeout_for_response);
 
         int tls_verify_host = 0;
 
         if (tls_cert_flag == true) {
             tls_verify_host = tls_cert_flag + 1;
+
+            char *certificat_authority = getenv("SSL_CERT_FILE");
+
+            if (certificat_authority != NULL && certificat_authority[0] != '\0') {
+                curl_easy_setopt(curl, CURLOPT_CAINFO, certificat_authority);
+            }
         }
 
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, tls_cert_flag);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, tls_verify_host);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, (long)tls_cert_flag);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, (long)tls_verify_host);
 
 
         result_of_round = curl_easy_perform(curl);
+        
 
-        long response_code;
+        long response_code = 0;
         int response_result = 1;
 
 
@@ -92,6 +100,127 @@ int doh_communication(char dns_query_buffer[], int dns_query_length, char *doh_u
                 response_result = 0;
             }
 
+            if (response_result == 0) {
+
+                if ((doh_dns_response_buffer[2] & 0x80) == 0) {
+                    response_result = 1;
+
+                }
+
+                uint8_t abstrahing_opcode = (doh_dns_response_buffer[2] & 0x78);
+
+                if (abstrahing_opcode != 0) {
+                    response_result = 1;
+                }
+
+                uint16_t abstrahing_qdcount = (doh_dns_response_buffer[4] << 8) | doh_dns_response_buffer[5];
+
+                if (abstrahing_qdcount != 1) {
+                    response_result = 1;
+                }
+
+                int qname_index = 12;
+                int qname_index_write=0;
+                int qname_end_index = 0;
+                //int optional_section_index = 0;
+
+                char qname_doh_response[256];
+                uint16_t qtype_doh_response;
+                uint16_t qclass_doh_response;
+
+                int label_remaining_count_doh_response = 0;
+
+                while (qname_index < personal_data.doh_dns_response_length) {
+                    if (personal_data.doh_dns_response_buffer[qname_index] == 0) {
+                        qname_index++;
+
+                        break;                
+                    }
+                    
+                    if (qname_index + 1 >= personal_data.doh_dns_response_length) {
+                        response_result = 1;
+                        break;
+                    }
+
+                    else if ((((personal_data.doh_dns_response_buffer[qname_index] << 8) | personal_data.doh_dns_response_buffer[qname_index + 1]) >> 14) == 3){    //kontrola          
+                        response_result = 1;
+                        break;
+                    
+                    }
+                    else {
+                        label_remaining_count_doh_response = personal_data.doh_dns_response_buffer[qname_index];        //covernut case ked signed char hod
+
+                        qname_index++;
+
+                        if (qname_index + label_remaining_count_doh_response < personal_data.doh_dns_response_length) {
+                            if (label_remaining_count_doh_response + qname_index_write < sizeof(qname_doh_response)) {
+                                for (; label_remaining_count_doh_response != 0; label_remaining_count_doh_response--) {
+                                    qname_doh_response[qname_index_write] = tolower(personal_data.doh_dns_response_buffer[qname_index]);
+
+                                    qname_index_write++;
+                                    
+                                    qname_index++;
+                                
+                                }
+                            }
+                            else {
+                                response_result = 1;
+                                break;
+                            }
+                        }
+                        else {
+                            response_result = 1;
+                            break;
+                        }
+
+                        if (qname_index < personal_data.doh_dns_response_length) {
+                            if (label_remaining_count_doh_response == 0 && personal_data.doh_dns_response_buffer[qname_index] == '\0') {
+                                //PASS
+                            }
+                            else {
+                                if (qname_index_write + 1 < sizeof(qname_doh_response)) {
+                                    qname_doh_response[qname_index_write] = '.';
+
+                                    qname_index_write++;
+                                }
+                                else {
+                                    response_result = 1;
+                                    break;
+                                }
+                            }
+                        }
+
+                        qname_doh_response[qname_index_write] = '\0'; 
+                    }
+
+                }
+
+                if(response_result == 0) {
+                    for (int index = 0; qname_query_buffer[index] != '\0'; index++) {
+                        qname_query_buffer[index] = tolower(qname_query_buffer[index]);
+                    }
+
+                    if (strcmp(qname_query_buffer, qname_doh_response) != 0) {
+                        response_result = 1;
+                    }
+
+
+                    if (qname_index + 4 <= personal_data.doh_dns_response_length) {
+                        qname_end_index = qname_index;
+
+                        qtype_doh_response = ((doh_dns_response_buffer[qname_end_index] << 8) | doh_dns_response_buffer[qname_end_index+1]);
+
+                        qclass_doh_response = ((doh_dns_response_buffer[qname_end_index+2] << 8) | doh_dns_response_buffer[qname_end_index+ 3]);
+
+                        if (qtype_doh_response != qtype_query || qclass_doh_response != qclass_query) {
+                            response_result = 1;
+                        }
+                    }
+                    else {
+                        response_result = 1;
+                    }
+                }
+            }
         }
 
         curl_easy_cleanup(curl);
@@ -118,6 +247,8 @@ void *doh_worker(void *worker_data) {
     char doh_dns_response_buffer[65535];
     int doh_dns_response_length;
 
+    int send_response_to_client = 0;
+
     char dns_response_buffer_var[65535];
     int dns_response_length_var;
 
@@ -128,19 +259,13 @@ void *doh_worker(void *worker_data) {
 
     uint16_t initial_id = ((initial_id_high << 8) | initial_id_low);
 
-    worker->dns_query_buffer[0] = 0;        //id 0 for doh com
+    worker->dns_query_buffer[0] = 0;        //id 0 pre doh com
     worker->dns_query_buffer[1] = 0;
 
 
-    int result_of_doh = doh_communication(worker->dns_query_buffer, worker->dns_query_length, worker->doh_url, worker->timeout_for_response, worker->tls_certificate_flag, doh_dns_response_buffer, &doh_dns_response_length);
-
-    if (result_of_doh != 0) {
-
-    }
+    int result_of_doh = doh_communication(worker->dns_query_buffer, worker->dns_query_length, worker->doh_url, worker->timeout_for_response, worker->tls_certificate_flag, doh_dns_response_buffer, &doh_dns_response_length, worker->qname, worker->qtype_full, worker->qclass_full);
 
     int udp_response_limit;
-
-    int send_response_to_client = 0;
 
     int end_of_response_lenght;
 
@@ -152,7 +277,7 @@ void *doh_worker(void *worker_data) {
 
             char tcp_response_buffer[2 + doh_dns_response_length];
 
-            tcp_response_buffer[0] = (doh_dns_response_length >> 8) & 0x0F;
+            tcp_response_buffer[0] = (doh_dns_response_length >> 8) & 0xFF;
             tcp_response_buffer[1] = doh_dns_response_length & 0xFF;
 
             doh_dns_response_buffer[0] = (initial_id >> 8) & 0xFF;
@@ -163,10 +288,14 @@ void *doh_worker(void *worker_data) {
             int send_response_receiving_amount = 0;
 
             while (send_response_receiving_amount < doh_dns_response_length + 2) {
+                int previous_amount = send_response_receiving_amount;
+
                 send_response_receiving_amount += send(worker->socket_fd, tcp_response_buffer + send_response_receiving_amount, 2 + doh_dns_response_length - send_response_receiving_amount, 0);
 
-                if (send_response_receiving_amount == -1) {
-                    //ERR
+                if (send_response_receiving_amount <= previous_amount ) {
+                    fprintf(stderr, "tcp response failed to send.\n");
+
+                    break;
                 }
             }
         }
@@ -191,7 +320,7 @@ void *doh_worker(void *worker_data) {
                     send_response_to_client = sendto(worker->socket_fd, doh_dns_response_buffer, doh_dns_response_length, 0, (struct sockaddr *)&worker->client_address, worker->client_addr_len);
 
                     if (send_response_to_client == -1) {
-                        //ERR
+                        fprintf(stderr, "udp sending response to client failed.\n");
                     }
 
 
@@ -258,11 +387,10 @@ void *doh_worker(void *worker_data) {
                     send_response_to_client = sendto(worker->socket_fd, doh_dns_response_buffer, end_of_response_lenght, 0, (struct sockaddr *)&worker->client_address, worker->client_addr_len);
 
                     if (send_response_to_client == -1) {
-                        //ERR
+                        fprintf(stderr, "udp sending response to client failed.\n");
                     }
 
                 }
-
             }
             else {  //bez edns
 
@@ -276,7 +404,7 @@ void *doh_worker(void *worker_data) {
                     send_response_to_client = sendto(worker->socket_fd, doh_dns_response_buffer, doh_dns_response_length, 0, (struct sockaddr *)&worker->client_address, worker->client_addr_len);
 
                     if (send_response_to_client == -1) {
-                        //ERR
+                        fprintf(stderr, "udp sending response to client failed.\n");
                     }
 
                 }
@@ -326,11 +454,9 @@ void *doh_worker(void *worker_data) {
                     send_response_to_client = sendto(worker->socket_fd, doh_dns_response_buffer, end_of_response_lenght, 0, (struct sockaddr *)&worker->client_address, worker->client_addr_len);
 
                     if (send_response_to_client == -1) {
-                        //ERR
+                        fprintf(stderr, "udp sending response to client failed.\n");
                     }
-
                 }
-
             }
         }
 
@@ -338,15 +464,15 @@ void *doh_worker(void *worker_data) {
     }
     else {
 
+        dns_error_response(worker->dns_query_buffer, worker->dns_query_length, 2, worker->question_parsed, worker->qname_end_index, worker->opt_in_response_flag, worker->optional_record_type_flag, worker->optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
         dns_response_buffer_var[0] = (initial_id >> 8) & 0xFF;
         dns_response_buffer_var[1] = initial_id & 0xFF;
-
-        dns_error_response(worker->dns_query_buffer, worker->dns_query_length, 2, worker->question_parsed, worker->qname_end_index, worker->opt_in_response_flag, worker->optional_record_type_flag, worker->optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
         if (worker->is_tcp_flag) {
             char tcp_response_buffer[2 + dns_response_length_var];
 
-            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -355,10 +481,14 @@ void *doh_worker(void *worker_data) {
             int send_error_response_receiving_amount = 0;
 
             while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                int previous_amount = send_error_response_receiving_amount;
+
                 send_error_response_receiving_amount += send(worker->socket_fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
-                if (send_error_response_receiving_amount == -1) {
-                    //ERR
+                if (send_error_response_receiving_amount <= previous_amount) {
+                    fprintf(stderr, "tcp response failed to send.\n");
+
+                    break;
                 }
 
             }
@@ -368,7 +498,7 @@ void *doh_worker(void *worker_data) {
             send_response_to_client = sendto(worker->socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&worker->client_address, worker->client_addr_len);
 
             if (send_response_to_client == -1) {
-                //ERR
+                fprintf(stderr, "udp sending response to client failed.");
             }
 
         }

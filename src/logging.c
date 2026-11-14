@@ -91,15 +91,16 @@ char integer_to_character(int number_value) {
 
 
 void log_dns_query_for_client(struct sockaddr *client_address, char qname[], uint16_t qtype_full, char *verdict, int response_code, bool question_parsed, char qname_log_buffer[], int qname_log_buffer_length) {
+    (void)qname;        //kvoli warning
 
     char *rcode_name_buffer[16] = {"NOERROR", "FORMERR", "SERVFAIL", "NXDOMAIN", "NOTIMP", "REFUSED", "YXDOMAIN", "YXRRSET", "NXRRSET", "NOTAUTH", "NOTZONE", "DSOTYPENI", NULL, NULL, NULL};
     char *qtype_name_buffer[32770] = {[1] = "A", [2] = "NS", [3] = "MD", [4] = "MF", [5] = "CNAME", [6] = "SOA", [7] = "MB", [8] = "MG", [9] = "MR", [10] = "NULL", [11] = "WKS", [12] = "PTR", [13] = "HINFO", [14] = "MINFO", [15] = "MX", [16] = "TXT", [17] = "RP", [18] = "AFSDB", [19] = "X25", [20] = "ISDN", [21] = "RT", [22] = "NSAP", [23] = "NSAP-PTR", [24] = "SIG", [25] = "KEY", [26] = "PX", [27] = "GPOS", [28] = "AAAA", [29] = "LOC", [30] = "NXT", [31] = "EID", [32] = "NIMLOC", [33] = "SRV", [34] = "ATMA", [35] = "NAPTR", [36] = "KX", [37] = "CERT", [38] = "A6", [39] = "DNAME", [40] = "SINK", [41] = "OPT", [42] = "APL", [43] = "DS", [44] = "SSHFP", [45] = "IPSECKEY", [46] = "RRSIG", [47] = "NSEC", [48] = "DNSKEY", [49] = "DHCID", [50] = "NSEC3", [51] = "NSEC3PARAM", [52] = "TLSA", [53] = "SMIMEA", [55] = "HIP", [56] = "NINFO", [57] = "RKEY", [58] = "TALINK", [59] = "CDS", [60] = "CDNSKEY", [61] = "OPENPGPKEY", [62] = "CSYNC", [63] = "ZONEMD", [64] = "SVCB", [65] = "HTTPS", [66] = "DSYNC", [67] = "HHIT", [68] = "BRID", [69] = "UNECE", [70] = "ISO", [99] = "SPF", [100] = "UINFO", [101] = "UID", [102] = "GID", [103] = "UNSPEC", [104] = "NID", [105] = "L32", [106] = "L64", [107] = "LP", [108] = "EUI48", [109] = "EUI64", [128] = "NXNAME", [249] = "TKEY", [250] = "TSIG", [251] = "IXFR", [252] = "AXFR", [253] = "MAILB", [254] = "MAILA", [255] = "ANY", [256] = "URI", [257] = "CAA", [258] = "AVC", [259] = "DOA", [260] = "AMTRELAY", [261] = "RESINFO", [262] = "WALLET", [263] = "CLA", [264] = "IPN", [32768] = "TA", [32769] = "DLV"};
 
-    struct tm *local_timestamp;
+    struct tm local_timestamp;
     time_t timestamp = time(NULL);
-    local_timestamp = localtime(&timestamp);
+    struct tm *result_timestamp = localtime_r(&timestamp, &local_timestamp);
 
-    if (local_timestamp == NULL) {
+    if (result_timestamp == NULL) {
         return;
     }
 
@@ -111,7 +112,7 @@ void log_dns_query_for_client(struct sockaddr *client_address, char qname[], uin
 
     char client_address_representation[42];       //255.255.255.255 / [ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]
 
-    char *result_of_address_string;
+    const char *result_of_address_string;   //inet_ntop vracia const char
 
     int ipv_port;
 
@@ -187,7 +188,7 @@ void log_dns_query_for_client(struct sockaddr *client_address, char qname[], uin
     }
 
 
-    strftime(timestamp_buffer, sizeof(timestamp_buffer), "%Y-%m-%dT%H:%M:%S%z", local_timestamp);
+    strftime(timestamp_buffer, sizeof(timestamp_buffer), "%Y-%m-%dT%H:%M:%S%z", &local_timestamp);
 
     char time_zone_part[3];
     strcpy(time_zone_part, timestamp_buffer + 22);
@@ -204,8 +205,15 @@ void log_dns_query_for_client(struct sockaddr *client_address, char qname[], uin
     if (strcmp(verdict, "invalid") == 0) {
 
         if (question_parsed == true) {
-            printf("%s %s:%d %s %s %s %s\n", timestamp_buffer,client_address_representation, ipv_port, log_ready_buffer, qtype_name_buffer[qtype_full], verdict, rcode_name_buffer[response_code]);
-            fflush(stdout);
+
+            if (qtype_full >= 32770 || qtype_name_buffer[qtype_full] == NULL) {
+                printf("%s %s:%d %s TYPE%d %s %s\n", timestamp_buffer,client_address_representation, ipv_port, log_ready_buffer, qtype_full, verdict, rcode_name_buffer[response_code]);
+                fflush(stdout);
+            }
+            else {
+                printf("%s %s:%d %s %s %s %s\n", timestamp_buffer,client_address_representation, ipv_port, log_ready_buffer, qtype_name_buffer[qtype_full], verdict, rcode_name_buffer[response_code]);
+                fflush(stdout);
+            }
         }
         else {
             printf("%s %s:%d - - %s %s\n", timestamp_buffer, client_address_representation, ipv_port, verdict, rcode_name_buffer[response_code]);
@@ -216,8 +224,15 @@ void log_dns_query_for_client(struct sockaddr *client_address, char qname[], uin
     else if (strcmp(verdict,"dropped") == 0) {
         
         if (question_parsed == true) {
-            printf("%s %s:%d %s %s %s -\n", timestamp_buffer,client_address_representation, ipv_port, log_ready_buffer, qtype_name_buffer[qtype_full], verdict);
-            fflush(stdout);
+
+            if (qtype_full >= 32770 || qtype_name_buffer[qtype_full] == NULL) {
+                printf("%s %s:%d %s TYPE%d %s -\n", timestamp_buffer,client_address_representation, ipv_port, log_ready_buffer, qtype_full, verdict);
+                fflush(stdout);
+            }
+            else {
+                printf("%s %s:%d %s %s %s -\n", timestamp_buffer,client_address_representation, ipv_port, log_ready_buffer, qtype_name_buffer[qtype_full], verdict);
+                fflush(stdout);
+            }
         }
         else {
             printf("%s %s:%d - - %s -\n", timestamp_buffer,client_address_representation, ipv_port, verdict);

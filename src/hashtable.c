@@ -10,7 +10,15 @@
 Hashtable *hashtable_inicialization(void) {
     Hashtable *hashtable = malloc(sizeof(Hashtable) * 1);
 
+    if (hashtable == NULL) {
+        return NULL;
+    }
+
     hashtable->entries = malloc(sizeof(Hashtable_Entry *) * SIZE_OF_HASHTABLE);
+    if (hashtable->entries == NULL) {
+        free(hashtable);
+        return NULL;
+    }
 
     for (int elem_in_hashtable = 0; elem_in_hashtable < SIZE_OF_HASHTABLE; elem_in_hashtable++) {
         hashtable->entries[elem_in_hashtable] = NULL;
@@ -39,7 +47,16 @@ void hashtable_set(Hashtable *hashtable, char *key_domain_name) {
 
         entry_to_table = malloc(sizeof(Hashtable_Entry) * 1);
 
+        if (entry_to_table == NULL) {
+            return;
+        }
+
         entry_to_table->key_domain_name = malloc(strlen(key_domain_name) + 1);
+        if (entry_to_table->key_domain_name == NULL) {
+            free(entry_to_table);
+            return;
+        }
+
         strcpy(entry_to_table->key_domain_name, key_domain_name);
 
         entry_to_table->next_record = NULL;
@@ -65,7 +82,15 @@ void hashtable_set(Hashtable *hashtable, char *key_domain_name) {
 
         entry_to_table = malloc(sizeof(Hashtable_Entry));
 
+        if (entry_to_table == NULL) {
+            return;
+        }
+
         entry_to_table->key_domain_name = malloc(strlen(key_domain_name) + 1);
+        if (entry_to_table->key_domain_name == NULL) {
+            free(entry_to_table);
+            return;
+        }
         strcpy(entry_to_table->key_domain_name, key_domain_name);
 
         entry_to_table->next_record = NULL;

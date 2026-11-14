@@ -16,25 +16,30 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
         FILE *txt_blocklist_file = fopen(cli_blocklist[index], "r");
 
         if (txt_blocklist_file == NULL) {
-            fprintf(stderr, "<file>:<line>: <message>");        //pozret presny format
+            fprintf(stderr, "%s:0: failed to open the blocklist file\n", cli_blocklist[index]);        //pozret presny format
             return EX_CONFIG;
         }
 
         char *file_content_buffer = NULL;
         size_t buffer_size = 0;
 
+        int line_for_print_count = 0;
+
         while (getline(&file_content_buffer, &buffer_size, txt_blocklist_file) != -1) {
             char *hashtag_pointer = strchr(file_content_buffer, '#');
 
-            if (hashtag_pointer == NULL) {
+            line_for_print_count++;
+            size_t file_content_lenght = strlen(file_content_buffer);
 
-                size_t file_content_lenght = strlen(file_content_buffer);
+            char domain_sequence_buf[file_content_lenght+1];
+
+            if (hashtag_pointer == NULL) {
 
                 char * start_sequence_ptr2 = NULL;
                 char * end_sequence_ptr2 = NULL;
 
-               for (int jndex = 0; jndex < file_content_lenght; jndex++) {
-                    if (isspace(file_content_buffer[jndex]) == false) {
+               for (size_t jndex = 0; jndex < file_content_lenght; jndex++) {
+                    if (isspace(file_content_buffer[jndex]) == 0) {
                         start_sequence_ptr2 = &file_content_buffer[jndex];
 
                          break;
@@ -55,11 +60,54 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
                 ptrdiff_t domain_lenght2 = end_sequence_ptr2 - start_sequence_ptr2 + 1;
 
-                char domain_sequence_buf2[domain_lenght2+1];
-                memcpy(domain_sequence_buf2, start_sequence_ptr2, domain_lenght2);
-                domain_sequence_buf2[domain_lenght2] = '\0';
+                memcpy(domain_sequence_buf, start_sequence_ptr2, domain_lenght2);
+                domain_sequence_buf[domain_lenght2] = '\0';
 
-                bool first_token_flag = true;
+                
+            } 
+            else {
+                //poriesit edge case ked su same whitespacey
+
+                ptrdiff_t trimmed_buf_length = hashtag_pointer - file_content_buffer;
+
+                char trimmed_buf[trimmed_buf_length+1];
+                memcpy(trimmed_buf, file_content_buffer, trimmed_buf_length);
+                trimmed_buf[trimmed_buf_length] = '\0';
+
+                char *start_sequence_ptr = NULL;
+                char *end_sequence_ptr = NULL;
+
+                for (int jndex = 0; jndex < trimmed_buf_length; jndex++) {
+                    if (isspace(trimmed_buf[jndex]) == false) {
+                        start_sequence_ptr = &trimmed_buf[jndex];
+
+                         break;
+                    }
+                }
+
+                
+                for (int zndex = trimmed_buf_length-1; zndex >= 0; zndex--) {
+                    if (isspace(trimmed_buf[zndex]) == false) {
+                        end_sequence_ptr = &trimmed_buf[zndex];
+
+                        break;
+                    }
+
+                }
+
+                if (start_sequence_ptr == NULL && end_sequence_ptr == NULL) {
+                    continue;           //whitespaces
+                }
+
+                ptrdiff_t domain_length = end_sequence_ptr - start_sequence_ptr + 1;
+
+                memcpy(domain_sequence_buf, start_sequence_ptr, domain_length);
+                domain_sequence_buf[domain_length] = '\0';
+
+            } 
+
+
+            bool first_token_flag = true;
 
                 int start_token_index = 0;
                 int token_buffer_length;
@@ -67,9 +115,9 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
                 //int token_length;
 
-                for (int kndex = 0; kndex <= domain_lenght2; kndex++) {
+                for (size_t kndex = 0; kndex <= strlen(domain_sequence_buf); kndex++) {
 
-                    if ((isspace(domain_sequence_buf2[kndex]) == true || domain_sequence_buf2[kndex] == '\0')) {
+                    if ((isspace(domain_sequence_buf[kndex]) != 0 || domain_sequence_buf[kndex] == '\0')) {
                         
                         token_buffer_length = kndex - start_token_index;
 
@@ -82,14 +130,14 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
                         char token[token_buffer_length + 1];
                         token[token_buffer_length] = '\0';
 
-                        char *token_start_pointer = domain_sequence_buf2 + start_token_index;
+                        char *token_start_pointer = domain_sequence_buf + start_token_index;
 
                         memcpy(token, token_start_pointer, token_buffer_length);
 
                         start_token_index = kndex + 1;
 
                         for (int endex = 0; endex < token_buffer_length; endex++){
-                            token[endex] = tolower((unsigned char)token[endex]);        //(unsigned char) rada od chatgpt
+                            token[endex] = tolower((unsigned char)token[endex]);        //(unsigned char) rada od isa bota
                         } 
 
                         if (first_token_flag == true) {
@@ -135,7 +183,7 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
                         if (strcmp(token, "ip6-mcastprefix") == 0) {
                             continue;
                         }
-                        if (strcmp(token, "ip6-allnotes") == 0) {
+                        if (strcmp(token, "ip6-allnodes") == 0) {
                             continue;
                         }
                         if (strcmp(token, "ip6-allrouters") == 0) {
@@ -151,10 +199,9 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
                             }
                         }
-                        
-                        if (first_token_flag == true && token_counting_elems == token_buffer_length) {      //kontrola ci je prvy token ipv4 addr
-                            first_token_flag = false;
 
+                        if (token_counting_elems == token_buffer_length) {
+                            first_token_flag = false;
                             continue;
                         }
 
@@ -163,6 +210,12 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
                         int number_of_labels = 0;
                         int length_of_label = 0;
 
+                        if (first_token_flag == true && token_counting_elems == token_buffer_length) {      //kontrola ci je prvy token ipv4 addr
+                            first_token_flag = false;
+
+                            continue;
+                        }
+                        
                         if (token_buffer_length <= 253 || (token_buffer_length == 254 && token[token_buffer_length - 1] == '.')) {
 
                             for (int whole_domain_name_index = 0; whole_domain_name_index < token_buffer_length; whole_domain_name_index++) {
@@ -174,6 +227,7 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
                                         if (length_of_label == 0) {
                                             free(file_content_buffer);
                                             fclose(txt_blocklist_file);
+                                            fprintf(stderr, "%s:%d: Not valid domain name\n", cli_blocklist[index], line_for_print_count);
                                             return EX_CONFIG;
                                         }
 
@@ -187,8 +241,8 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
                                             free(file_content_buffer);
                                             fclose(txt_blocklist_file);
+                                            fprintf(stderr, "%s:%d: Not valid domain name\n", cli_blocklist[index], line_for_print_count);
                                             return EX_CONFIG;
-                                            //printf(stderr, "<file>:<line>: <message>");
                                         }
                                         length_of_label = 0;
 
@@ -196,8 +250,8 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
                                         free(file_content_buffer);
                                         fclose(txt_blocklist_file);
+                                        fprintf(stderr, "%s:%d: Not valid domain name\n", cli_blocklist[index], line_for_print_count);
                                         return EX_CONFIG;
-                                        //printf(stderr, "<file>:<line>: <message>");
                                     }
                                 } 
                                 else {
@@ -212,8 +266,8 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
                                             free(file_content_buffer);
                                             fclose(txt_blocklist_file);
+                                            fprintf(stderr, "%s:%d: Not valid domain name\n", cli_blocklist[index], line_for_print_count);
                                             return EX_CONFIG;
-                                            //printf(stderr, "<file>:<line>: <message>");
                                         }
 
 
@@ -221,8 +275,8 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
                                         free(file_content_buffer);
                                         fclose(txt_blocklist_file);
+                                        fprintf(stderr, "%s:%d: Not valid domain name\n", cli_blocklist[index], line_for_print_count);
                                         return EX_CONFIG;
-                                        //printf(stderr, "<file>:<line>: <message>");
                                     }
                                 }
                             }
@@ -238,63 +292,17 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
                             free(file_content_buffer);
                             fclose(txt_blocklist_file);
+                            fprintf(stderr, "%s:%d: Not valid domain name\n", cli_blocklist[index], line_for_print_count);
                             return EX_CONFIG;
-                            //printf(stderr, "<file>:<line>: <message>");
                         }
                     }
 
-                        continue;
-
+                    continue;
                 }
-                
-            } 
-            else {
-                //poriesit edge case ked su same whitespacey
-
-                ptrdiff_t trimmed_buf_length = hashtag_pointer - file_content_buffer;
-
-                char trimmed_buf[trimmed_buf_length+1];
-                memcpy(trimmed_buf, file_content_buffer, trimmed_buf_length);
-                trimmed_buf[trimmed_buf_length] = '\0';
-
-                char *start_sequence_ptr = NULL;
-                char *end_sequence_ptr = NULL;
-
-                for (int jndex = 0; jndex < trimmed_buf_length; jndex++) {
-                    if (isspace(trimmed_buf[jndex]) == false) {
-                        start_sequence_ptr = &trimmed_buf[jndex];
-
-                         break;
-                    }
-                }
-
-                
-                for (int zndex = trimmed_buf_length-1; zndex >= 0; zndex--) {
-                    if (isspace(trimmed_buf[zndex]) == false) {
-                        end_sequence_ptr = &trimmed_buf[zndex];
-
-                        break;
-                    }
-
-                }
-
-                if (start_sequence_ptr == NULL && end_sequence_ptr == NULL) {
-                    continue;           //whitespaces
-                }
-
-                ptrdiff_t domain_length = end_sequence_ptr - start_sequence_ptr + 1;
-
-                char domain_sequence_buf[domain_length+1];
-                memcpy(domain_sequence_buf, start_sequence_ptr, domain_length);
-                domain_sequence_buf[domain_length] = '\0';
-
-            } 
         }
 
         free(file_content_buffer);
         fclose(txt_blocklist_file);
-        
-
     }
 
     return 0;
@@ -302,9 +310,21 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
 
 bool validation_blocking_domain_name( char *question_name, Hashtable * blocklist_hashtable) {
 
-    //trailing dot, case insensitive
+    //trailing dot case insensitive
 
-    bool whole_domain_name_match = hashtable_get(blocklist_hashtable, question_name);
+    char question_name_tolower[256];
+    
+    for (size_t index = 0; index < strlen(question_name); index++) {
+        question_name_tolower[index] = tolower(question_name[index]);
+    }
+
+    question_name_tolower[strlen(question_name)] = '\0';
+
+    if (question_name_tolower[strlen(question_name_tolower) - 1] == '.') {
+        question_name_tolower[strlen(question_name_tolower) - 1] = '\0';
+    }
+
+    bool whole_domain_name_match = hashtable_get(blocklist_hashtable, question_name_tolower);
 
     if (whole_domain_name_match == true) {
         return true;
@@ -314,9 +334,9 @@ bool validation_blocking_domain_name( char *question_name, Hashtable * blocklist
 
         char domain_name_reminder_buffer[256];      //zadokumentovat decision v readme 
 
-        while(question_name[index] != '\0') {
-            if (question_name[index] == '.') {
-                strcpy(domain_name_reminder_buffer, &question_name[index + 1]);
+        while(question_name_tolower[index] != '\0') {
+            if (question_name_tolower[index] == '.') {
+                strcpy(domain_name_reminder_buffer, &question_name_tolower[index + 1]);
                 
                 bool sequential_domain_name_match = hashtable_get(blocklist_hashtable, domain_name_reminder_buffer);
 

@@ -8,6 +8,7 @@ typedef struct {
     int port;
     char *address;
     char **zone;
+    int zone_count;
     char **blocklist;
     int blocklist_count;
     int timeout;
