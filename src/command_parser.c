@@ -1,7 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
-
 #include <string.h>
 
 #include <ctype.h>
@@ -65,7 +64,6 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
                 return EX_USAGE;
             }
 
-            // hlbsia kontrola a coverage
         
             args->doh_url = argv[index+1];
 
@@ -85,7 +83,6 @@ int process_cli(int argc, char **argv, ProgArgs *args) {
 
             seen_p_param = true;
 
-            // kontrola
             
             for (size_t jndex = 0; jndex < strlen(argv[index+1]); jndex++) {
                 if (isdigit(argv[index + 1][jndex]) == 0) {

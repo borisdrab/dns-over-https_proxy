@@ -25,7 +25,7 @@ char integer_to_character(int number_value) {
     int writing_index = 0;
     int reading_index = 1;
 
-    if (label_remaining_count == 0) {
+    if (label_remaining_count == 0) {       //root domain
         log_ready_buffer[0] = '.';
         log_ready_buffer[1] = '\0';
 
@@ -42,7 +42,7 @@ char integer_to_character(int number_value) {
             }
             else if (qname_log_buffer[reading_index] < 0x21 || qname_log_buffer[reading_index] > 0x7E) {
 
-                int number_value = qname_log_buffer[reading_index];             //zmenit typ
+                int number_value = qname_log_buffer[reading_index];
 
                 char hundreds = integer_to_character(number_value / 100);
                 char tens = integer_to_character((number_value / 10) % 10);
@@ -56,7 +56,6 @@ char integer_to_character(int number_value) {
 
                 writing_index += 4;
 
-                //dokoncit
             }
             else {
 
@@ -70,7 +69,6 @@ char integer_to_character(int number_value) {
 
         }
 
-        //kontrola
 
         if (reading_index < qname_log_buffer_length) {
             label_remaining_count = qname_log_buffer[reading_index];
@@ -112,7 +110,7 @@ void log_dns_query_for_client(struct sockaddr *client_address, char qname[], uin
 
     char client_address_representation[42];       //255.255.255.255 / [ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]
 
-    const char *result_of_address_string;   //inet_ntop vracia const char
+    const char *result_of_address_string;   //inet_ntop return const char
 
     int ipv_port;
 
@@ -200,7 +198,6 @@ void log_dns_query_for_client(struct sockaddr *client_address, char qname[], uin
         process_dns_qname_log(qname_log_buffer, qname_log_buffer_length, log_ready_buffer);
     }
 
-    //hlbsie kontroly
 
     if (strcmp(verdict, "invalid") == 0) {
 

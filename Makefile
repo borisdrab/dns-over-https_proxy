@@ -1,4 +1,4 @@
-#Prebrate z ipk 1 projektu
+#Makefile reused from the previous IPK project - Network Scanner (2026)
 CC = gcc
 CFLAGS = -std=c17 -Wall -Wextra -Wpedantic -O2 -D_POSIX_C_SOURCE=200809L -pthread -Iinclude
 LDFLAGS = -lcurl -pthread

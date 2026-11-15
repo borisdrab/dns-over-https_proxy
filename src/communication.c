@@ -21,8 +21,7 @@
 #include "doh.h"
 #include "logging.h"
 
-void dns_error_response(char dns_message_buffer[], int received_dns_message_length, enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class, char dns_response_buffer_var[], int *dns_response_length_var) {
-    (void)received_dns_message_length;  //kvoli warning
+void dns_error_response(char dns_message_buffer[], enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class, char dns_response_buffer_var[], int *dns_response_length_var) {
     (void)optional_record_type_flag;
 
     uint8_t qr_for_response = 0x80;
@@ -33,8 +32,6 @@ void dns_error_response(char dns_message_buffer[], int received_dns_message_leng
     uint8_t ra_for_response = 0x80;
     uint8_t ad_for_response = dns_message_buffer[3] & 0x00;
     uint8_t z_for_response = dns_message_buffer[3] & 0x00;
-
-    //pripad ked local AA = 1
 
 
     int index;
@@ -107,7 +104,6 @@ void dns_error_response(char dns_message_buffer[], int received_dns_message_leng
 
     }
     else {
-        //uint16_t qdcount_for_response = (dns_message_buffer[4] << 8) & 0x00;
 
         dns_response_buffer_var[4] = 0x00;
         dns_response_buffer_var[5] = 0x00;
@@ -170,7 +166,7 @@ int optional_section_record_parser(char dns_message_buffer[], int received_dns_m
             return -1;
         }
 
-        else if ((((dns_message_buffer[optional_section_index] << 8) | dns_message_buffer[optional_section_index + 1]) >> 14) == 3){    //kontrola          
+        else if ((((dns_message_buffer[optional_section_index] << 8) | dns_message_buffer[optional_section_index + 1]) >> 14) == 3){        
             optional_section_index += 2;
             break;
           
@@ -204,7 +200,7 @@ int optional_section_record_parser(char dns_message_buffer[], int received_dns_m
 
 void cleanup_sockets_func(int tcp_socket, int udp_socket) {
 
-    if (tcp_socket >= 0) {  //aby nebol -1
+    if (tcp_socket >= 0) {
         close(tcp_socket);
     }
 
@@ -225,6 +221,28 @@ void delete_socket_fd(struct pollfd socket_fd_poll[], TcpClient tcp_content_clie
     
 }
 
+ParalWorker *actively_working_workers[65];
+pthread_mutex_t actively_working_worker_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+void delete_actively_working_worker(int index_of_worker) {
+    pthread_mutex_lock(&actively_working_worker_mutex);
+    actively_working_workers[index_of_worker] = NULL;
+    pthread_mutex_unlock(&actively_working_worker_mutex);
+}
+
+int worker_response_taken(ParalWorker *worker) {
+    pthread_mutex_lock(&actively_working_worker_mutex);
+
+    if (worker->response_is_taken == false) {
+        worker->response_is_taken = true;
+        pthread_mutex_unlock(&actively_working_worker_mutex);
+        return 1;
+    }
+    else {
+        pthread_mutex_unlock(&actively_working_worker_mutex);
+        return 0;
+    }
+}
 
 int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
@@ -278,7 +296,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                 return EX_UNAVAILABLE;
             }
 
-            int listen_tcp_v4_stage = listen(tcp_v4_socket_fd, 12);      //konštantu SOMAXCONN
+            int listen_tcp_v4_stage = listen(tcp_v4_socket_fd, 12);
 
             if (listen_tcp_v4_stage == -1) {
                 close(tcp_v4_socket_fd);
@@ -353,7 +371,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
             }
 
 
-            int listen_tcp_v6_stage = listen(tcp_v6_socket_fd, 12);      //konštantu SOMAXCONN
+            int listen_tcp_v6_stage = listen(tcp_v6_socket_fd, 12);
 
             if (listen_tcp_v6_stage == -1) {
                 close(tcp_v6_socket_fd);
@@ -447,7 +465,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
             return EX_UNAVAILABLE;
         }
 
-        int listen_tcp_v4_stage = listen(tcp_v4_socket_fd, 12);      //konštantu SOMAXCONN
+        int listen_tcp_v4_stage = listen(tcp_v4_socket_fd, 12);
 
         if (listen_tcp_v4_stage == -1) {
             close(tcp_v4_socket_fd);
@@ -455,7 +473,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
             return EX_UNAVAILABLE;
         }
 
-        int listen_tcp_v6_stage = listen(tcp_v6_socket_fd, 12);      //konštantu SOMAXCONN
+        int listen_tcp_v6_stage = listen(tcp_v6_socket_fd, 12);
 
         if (listen_tcp_v6_stage == -1) {
             close(tcp_v6_socket_fd);
@@ -464,7 +482,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
         }
     }
 
-    struct pollfd socket_fd_poll[505];          //zaevidovat v readme
+    struct pollfd socket_fd_poll[505];
     int socket_count = 0;
 
     if (udp_v4_socket_fd >= 0) {
@@ -525,6 +543,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
     TcpClient *tcp_content_clients = malloc(505 * sizeof(TcpClient));
 
+    fprintf(stderr,"The limit of current requests is 65\n");
 
     while (shutdown_flag == 0) {
 
@@ -538,7 +557,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
             }
         }
 
-        int poll_result = poll(socket_fd_poll, socket_count, 510);
+        int poll_result = poll(socket_fd_poll, socket_count, 510);  //check for events to 510ms
 
         if (poll_result == -1) {
             if (shutdown_flag == 1) {
@@ -596,11 +615,6 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     received_dns_message_length = recvfrom(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_message_buffer, sizeof(dns_message_buffer), 0, (struct sockaddr*)&client_address, &client_addr_len);
 
                     if (received_dns_message_length == -1) {
-                        //close(tcp_v4_socket_fd);
-                        //close(udp_v6_socket_fd);
-
-
-                        //return EX_UNAVAILABLE;
                         continue;
                     }
 
@@ -613,16 +627,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     client_socket_fd = accept(socket_fd_poll[index_socket_fd_poll_buffer].fd, (struct sockaddr *)&client_address, &client_addr_len);
 
                     if (client_socket_fd == -1) {
-                        //close(tcp_v4_socket_fd);
-                        //close(tcp_v6_socket_fd);
-
-                        //return EX_UNAVAILABLE;
                         continue;
                     }
 
                     tcp_content_clients[socket_count].interval_from_last_change = time(NULL);
 
-                    if (socket_count < 505) {
+                    if (socket_count < 505) {   //adding new tcp client, if array has free place
                         socket_fd_poll[socket_count].fd = client_socket_fd;
                         socket_fd_poll[socket_count].events = POLLIN;
 
@@ -632,7 +642,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         socket_count++;
                     }
                     else {
-                        close(socket_fd_poll[socket_count].fd);
+                        close(client_socket_fd);
                     }
 
                     continue;
@@ -650,7 +660,6 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                 tcp_content_clients[index_socket_fd_poll_buffer].interval_from_last_change = time(NULL);
 
                 if (received_dns_message_length == -1 ) {
-                    // sirsia kontrola
 
                     cleanup_sockets_func(socket_fd_poll[index_socket_fd_poll_buffer].fd, -1);
 
@@ -697,11 +706,9 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                 if (tcp_client_flag == true) {
 
-                    //char tcp_response_buffer[2 + dns_response_length_var];
-
                     received_dns_message_length = 0;
 
-                    if (tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count >= 2) {
+                    if (tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count >= 2) {  //2 byte tcp prefix
                         size_of_stream_high = tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer[0];
                         size_of_stream_low = tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer[1];
 
@@ -710,7 +717,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         break;
                     }
 
-                    size_of_received_stream = ((size_of_stream_high << 8) | size_of_stream_low);
+                    size_of_received_stream = ((size_of_stream_high << 8) | size_of_stream_low);    //dns message length from the bytes
 
                     if (tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count >= 2 + size_of_received_stream) {
                         memcpy(dns_message_buffer, tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer + 2, size_of_received_stream);
@@ -769,13 +776,13 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     }
 
                     if ((dns_message_buffer[2] & 0x78) != 0) {
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -800,7 +807,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             if (tcp_client_flag == true) {
                                 char tcp_response_buffer[2 + dns_response_length_var];
 
-                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                                 tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -840,12 +847,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     uint16_t qdcount_high_shift = dns_message_buffer[4] << 8;
                     if ((qdcount_high_shift | dns_message_buffer[5]) != 1) {
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -908,7 +915,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         
                         }
                         else {
-                            label_remaining_count = dns_message_buffer[qname_index];        //covernut case ked signed char hod
+                            label_remaining_count = dns_message_buffer[qname_index];
 
                             if (label_remaining_count > 63) {
                                 qname_error_flag = true;
@@ -919,7 +926,6 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                             qname_index++;
 
-                            //malformed kontrola
 
                             if (qname_index + label_remaining_count < received_dns_message_length) {
                                 if (label_remaining_count + qname_index_write < sizeof(qname)) {
@@ -935,12 +941,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                     }
                                 }
                                 else {
-                                    dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                                    dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                                     if (tcp_client_flag == true) {
                                         char tcp_response_buffer[2 + dns_response_length_var];
 
-                                        tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                        tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                                         tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -977,13 +983,13 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 }
                             }
                             else {
-                                dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                                dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
 
                                 if (tcp_client_flag == true) {
                                     char tcp_response_buffer[2 + dns_response_length_var];
 
-                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                                     tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1029,12 +1035,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                         qname_index_write++;
                                     }
                                     else {      //Owerflow
-                                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                                        dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                                         if (tcp_client_flag == true) {
                                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1070,12 +1076,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 }
                             }
                             else {
-                                dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                                dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                                 if (tcp_client_flag == true) {
                                     char tcp_response_buffer[2 + dns_response_length_var];
 
-                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                                     tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1110,12 +1116,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             }
 
                             if (qname_index >= received_dns_message_length){
-                                dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                                dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                                 if (tcp_client_flag == true) {
                                     char tcp_response_buffer[2 + dns_response_length_var];
 
-                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                                     tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1153,19 +1159,13 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         }
                     }
 
-                    /*if (qname_error_flag == true) {
-                        log_dns_query_for_client((struct sockaddr *)&client_address, qname, 0, "invalid", 1, question_parsed, qname_log_buffer, 0);
-
-                        continue;
-                    }*/
-
                     if (qname_end_index == 0) {
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1200,12 +1200,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     }
 
                     if (qname_end_index + 4 >= received_dns_message_length) {
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1258,13 +1258,11 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     bool optional_section_error_flag = false;
 
                     for (int index = 0; index < ancount_record_count; index++) {           //ANSWER
-                        if (optional_section_index >= received_dns_message_length){      //trebalo by este skontrolovat ked 
+                        if (optional_section_index >= received_dns_message_length){
                             optional_section_error_flag = true;
                             break;
                         }
                         optional_section_index = optional_section_record_parser(dns_message_buffer, received_dns_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
-
-                        //kontrola optional_sec_index
 
                         if (optional_record_type_flag == true) {
                             opt_in_response_flag = false;
@@ -1275,12 +1273,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     }
 
                     if (optional_section_error_flag == true) {
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1317,7 +1315,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     }
 
                     for (int jndex = 0; jndex < nscount_record_count; jndex++) {        //AUTHORITY
-                        if (optional_section_index >= received_dns_message_length){      //trebalo by este skontrolovat ked
+                        if (optional_section_index >= received_dns_message_length){
                             optional_section_error_flag = true;
                             break;
                         }
@@ -1333,12 +1331,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     }
 
                     if (optional_section_error_flag == true) {
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1375,12 +1373,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     }
                     
                     for (int kndex = 0; kndex < arcount_record_count; kndex++) {        //ADDITIONAL
-                        if (optional_section_index >= received_dns_message_length){      //trebalo by este skontrolovat ked 
+                        if (optional_section_index >= received_dns_message_length){
                             optional_section_error_flag = true;
                             break;
                         }
 
-                        bool optional_root_name = (dns_message_buffer[optional_section_index] == 0);            //kontrola
+                        bool optional_root_name = (dns_message_buffer[optional_section_index] == 0);
 
                         optional_section_index = optional_section_record_parser(dns_message_buffer, received_dns_message_length, optional_section_index, &optional_record_type_flag, &optional_record_class);
 
@@ -1413,12 +1411,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     if (optional_section_error_flag == true) {
 
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1457,12 +1455,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     if (qclass_full != 1) {
 
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1490,7 +1488,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             if (tcp_client_flag == true) {
                                 char tcp_response_buffer[2 + dns_response_length_var];
 
-                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                                 tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1529,12 +1527,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     if (qtype_full == 251 || qtype_full == 252) {
 
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 5, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 5, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1576,12 +1574,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     bool result_of_blocklist_validation = validation_blocking_domain_name(qname, blocklist_hashtable);          //Blocklist validation
                     if (result_of_blocklist_validation == true) {
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 3, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 3, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1620,12 +1618,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     if (worker == NULL) {
                         //ERR
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1652,7 +1650,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             if (tcp_client_flag == true) {
                                 char tcp_response_buffer[2 + dns_response_length_var];
 
-                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                                 tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1723,12 +1721,12 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     if (worker->dns_query_buffer == NULL) {
                         //ERR
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1768,6 +1766,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     memcpy(&worker->client_address, &client_address, client_addr_len);
 
+                    worker->initial_id = (worker->dns_query_buffer[0] << 8) | worker->dns_query_buffer[1];
                     worker->client_addr_len = client_addr_len;
                     worker->socket_fd = socket_fd_poll[index_socket_fd_poll_buffer].fd;
                     worker->is_tcp_flag = tcp_client_flag;
@@ -1788,17 +1787,81 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     worker->qname_log_buffer_length = qname_log_buffer_length;
 
                     pthread_t doh_worker_thread;
+
+                    int index_in_arr;
+
+                    pthread_mutex_lock(&actively_working_worker_mutex);
+
+                    worker->response_is_taken = false;
+
+                    for (index_in_arr = 0; index_in_arr < 65; index_in_arr++) {
+                        if (actively_working_workers[index_in_arr] == NULL) {
+                            worker->worker_index_in_arr = index_in_arr;
+                            actively_working_workers[index_in_arr] = worker;
+
+                            break;
+                        }
+                        else if (actively_working_workers[index_in_arr] != NULL && index_in_arr == 64) {
+                            pthread_mutex_unlock(&actively_working_worker_mutex);
+
+                            dns_error_response(dns_message_buffer, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+                            if (tcp_client_flag == true) {
+                                char tcp_response_buffer[2 + dns_response_length_var];
+
+                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
+                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                                int send_error_response_receiving_amount = 0;
+
+
+                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                                    int previous_amount = send_error_response_receiving_amount;
+
+                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                                    
+                                    if (send_error_response_receiving_amount <= previous_amount) {
+                                        fprintf(stderr,"tcp response failed to send.\n");
+
+                                        break;
+                                    }
+                                }
+                            }
+                            else {
+                                int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
+
+                                if (send_error_response == -1) {
+                                    //ERR
+                                }
+                            }
+
+                            log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "forwarded", 2, question_parsed, qname_log_buffer, qname_log_buffer_length);
+
+                            free(worker->dns_query_buffer);
+                            free(worker);
+                        }
+                    }
+
+                    if (index_in_arr == 65) {
+                        continue;
+                    }
                     
+                    pthread_mutex_unlock(&actively_working_worker_mutex);
+
                     int born_of_thread = pthread_create(&doh_worker_thread, NULL, doh_worker, worker);
 
                     if (born_of_thread != 0) {
                         //ERR
-                        dns_error_response(dns_message_buffer, received_dns_message_length, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+                        dns_error_response(dns_message_buffer, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
                             char tcp_response_buffer[2 + dns_response_length_var];
 
-                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
+                            tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
                             tcp_response_buffer[1] = dns_response_length_var & 0xFF;
 
 
@@ -1828,6 +1891,8 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                         log_dns_query_for_client((struct sockaddr *)&client_address, qname, qtype_full, "forwarded", 2, question_parsed, qname_log_buffer, qname_log_buffer_length);
 
+                        delete_actively_working_worker(worker->worker_index_in_arr);
+
                         free(worker->dns_query_buffer);
                         free(worker);
 
@@ -1839,11 +1904,67 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     if (reuslt_of_freeing_resources != 0) {
                         //ERR
                     }
-                    //kontrola
                 }
             }
         }
     }
+
+    char dns_response_buffer_var[999];
+    int dns_response_length_var= 0;
+
+    pthread_mutex_lock(&actively_working_worker_mutex);
+
+    for (int index_in_arr = 0; index_in_arr < 65; index_in_arr++) {
+
+        ParalWorker *worker = actively_working_workers[index_in_arr];
+
+        if (actively_working_workers[index_in_arr] != NULL && worker->response_is_taken == false) {
+            worker->response_is_taken = true;
+
+            dns_error_response(worker->dns_query_buffer, 2, worker->question_parsed, worker->qname_end_index, worker->opt_in_response_flag, worker->optional_record_type_flag, worker->optional_record_class, dns_response_buffer_var, &dns_response_length_var);
+
+            dns_response_buffer_var[0] = (worker->initial_id >> 8) & 0xFF;
+            dns_response_buffer_var[1] = worker->initial_id & 0xFF;
+
+            if (worker->is_tcp_flag == true) {
+                char tcp_response_buffer[2 + dns_response_length_var];
+
+                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
+                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
+
+
+                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
+
+                int send_error_response_receiving_amount = 0;
+
+
+                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
+                    int previous_amount = send_error_response_receiving_amount;
+
+                    send_error_response_receiving_amount += send(worker->socket_fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
+
+                    
+                    if (send_error_response_receiving_amount <= previous_amount) {
+                        fprintf(stderr,"tcp response failed to send.\n");
+
+                        break;
+                    }
+
+                }
+            }
+            else {
+                int send_error_response = sendto(worker->socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&worker->client_address, worker->client_addr_len);
+
+                if (send_error_response == -1) {
+                    //ERR
+                }
+            }
+
+            log_dns_query_for_client((struct sockaddr *)&worker->client_address, worker->qname, worker->qtype_full, "forwarded", 2, worker->question_parsed, worker->qname_log_buffer, worker->qname_log_buffer_length);
+        }
+    }
+
+    pthread_mutex_unlock(&actively_working_worker_mutex);
 
     cleanup_sockets_func(tcp_v4_socket_fd, udp_v4_socket_fd);
     cleanup_sockets_func(tcp_v6_socket_fd, udp_v6_socket_fd);

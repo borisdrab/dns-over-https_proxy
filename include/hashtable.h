@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-#define SIZE_OF_HASHTABLE 10037     //zdoku v readme
+#define SIZE_OF_HASHTABLE 10037
 
 typedef struct Hashtable_Entry{
     char *key_domain_name;
@@ -11,7 +11,7 @@ typedef struct Hashtable_Entry{
     struct Hashtable_Entry *next_record;
 } Hashtable_Entry;
 
-typedef struct Hashtable{         //struct 
+typedef struct Hashtable{
     Hashtable_Entry **entries;
 } Hashtable;
 

@@ -46,10 +46,17 @@ typedef struct {
     uint16_t qclass_full;
     char qname_log_buffer[256];
     int qname_log_buffer_length;
-
+    int worker_index_in_arr;
+    bool response_is_taken;
+    uint16_t initial_id;
+    
 } ParalWorker;
 
-void dns_error_response(char udp_message_buffer[], int received_udp_message_length, enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class, char dns_response_buffer_var[], int *dns_response_length_var);
+void dns_error_response(char udp_message_buffer[], enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class, char dns_response_buffer_var[], int *dns_response_length_var);
+
+void delete_actively_working_worker(int index_of_worker);
+
+int worker_response_taken(ParalWorker *worker);
 
 int communicate(ProgArgs *args, Hashtable *blocklist_hashtable);
 
