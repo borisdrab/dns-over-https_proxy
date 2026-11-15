@@ -3,57 +3,57 @@
 
 This document summarizes the development progress of the ISA DNS-to-DoH Proxy project.
 
-## 2026-09-20 – Project Initialization
+## 2026-09-20 - Project Initialization
 - Created the initial project structure and basic documentation files.
 - Started implementing command-line argument parsing.
 - Defined initial configuration structures and error codes.
 
-## 2026-09-21 – Command-Line Argument Parsing
+## 2026-09-21 - Command-Line Argument Parsing
 - Continued implementing the command-line argument parser.
 - Extended parameter handling and validation.
 - Updated the main program initialization.
 
-## 2026-09-24 – Socket Setup
+## 2026-09-24 - Socket Setup
 - Implemented the initial socket setup.
 - Added the communication module.
 - Integrated socket initialization into the main program.
 
-## 2026-10-03 – DNS Communication
+## 2026-10-03 - DNS Communication
 - Implemented socket handling and DNS message processing.
 - Added initial DNS response generation.
 - Introduced signal handling.
 - Updated communication and command-line processing.
 
-## 2026-10-05 – DNS Response Processing
+## 2026-10-05 - DNS Response Processing
 - Continued implementing DNS response generation.
 - Improved DNS message processing and response handling.
 
-## 2026-10-11 – Blocklist Implementation
+## 2026-10-11 - Blocklist Implementation
 - Started implementing domain filtering using blocklists.
 - Added the blocklist module.
 - Integrated initial blocklist processing into DNS communication.
 
-## 2026-10-16 – Hash Table
+## 2026-10-16 - Hash Table
 - Implemented a hash table for domain storage and lookup.
 - Updated blocklist processing to use the hash table.
 - Added corresponding header files.
 
-## 2026-10-17 – Blocklist Integration
+## 2026-10-17 - Blocklist Integration
 - Integrated blocklist filtering into the DNS processing workflow.
 - Updated DNS communication and response handling.
 - Modified the main program initialization.
 
-## 2026-10-24 – DoH Forwarding, Logging and Concurrency
+## 2026-10-24 - DoH Forwarding, Logging and Concurrency
 - Implemented DNS-over-HTTPS forwarding using libcurl.
 - Added the logging module.
 - Implemented concurrent request processing.
 - Significantly reworked the communication module.
 - Added handling for upstream communication.
 
-## 2026-10-25 – DoH Fixes
+## 2026-10-25 - DoH Fixes
 - Applied minor fixes to the DNS-over-HTTPS implementation.
 
-## 2026-11-14 – Local Zones, Testing and Final Improvements
+## 2026-11-14 - Local Zones, Testing and Final Improvements
 - Started implementing local DNS zone processing.
 - Added the zone module and corresponding header file.
 - Updated DNS communication, forwarding and blocklist handling.
