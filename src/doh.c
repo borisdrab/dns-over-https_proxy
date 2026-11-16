@@ -1,3 +1,8 @@
+/**libcurl usage inspired by official documentation:
+ * https://curl.se/libcurl/c/allfuncs.html
+ * https://curl.se/libcurl/c/curl_easy_setopt.html
+ */
+
 #include <curl/curl.h>
 #include <stdbool.h>
 #include <string.h>
@@ -47,18 +52,21 @@ int doh_communication(char dns_query_buffer[], int dns_query_length, char *doh_u
     if(curl) {
         CURLcode result_of_round;
 
+        //configure doh request
         curl_easy_setopt(curl, CURLOPT_URL, doh_url);
         curl_easy_setopt(curl, CURLOPT_POST, 1L);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, (char *)dns_query_buffer);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)dns_query_length);
 
+        //header
         struct curl_slist *sending_httpheader_list = NULL;
 
-        sending_httpheader_list = curl_slist_append(sending_httpheader_list, "Content-Type: application/dns-message");        //zoznam stringov
+        sending_httpheader_list = curl_slist_append(sending_httpheader_list, "Content-Type: application/dns-message");
         sending_httpheader_list = curl_slist_append(sending_httpheader_list, "Accept: application/dns-message");
 
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, sending_httpheader_list);
 
+        //response
         personal_data.doh_dns_response_buffer = doh_dns_response_buffer;
         personal_data.doh_dns_response_length = 0;
 
@@ -154,7 +162,7 @@ int doh_communication(char dns_query_buffer[], int dns_query_length, char *doh_u
                         if (qname_index + label_remaining_count_doh_response < personal_data.doh_dns_response_length) {
                             if ((size_t)label_remaining_count_doh_response + qname_index_write < sizeof(qname_doh_response)) {
                                 for (; label_remaining_count_doh_response != 0; label_remaining_count_doh_response--) {
-                                    qname_doh_response[qname_index_write] = tolower(personal_data.doh_dns_response_buffer[qname_index]);
+                                    qname_doh_response[qname_index_write] = tolower((unsigned char)personal_data.doh_dns_response_buffer[qname_index]);
 
                                     qname_index_write++;
                                     
@@ -196,7 +204,7 @@ int doh_communication(char dns_query_buffer[], int dns_query_length, char *doh_u
 
                 if(response_result == 0) {
                     for (int index = 0; qname_query_buffer[index] != '\0'; index++) {
-                        qname_query_buffer[index] = tolower(qname_query_buffer[index]);
+                        qname_query_buffer[index] = tolower((unsigned char)qname_query_buffer[index]);
                     }
 
                     if (strcmp(qname_query_buffer, qname_doh_response) != 0) {

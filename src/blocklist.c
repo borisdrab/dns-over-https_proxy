@@ -98,7 +98,7 @@ int processing_file (char **cli_blocklist, int cli_blocklist_count, Hashtable *b
                     continue;           //before comm only whitespaces
                 }
 
-                ptrdiff_t domain_length = end_sequence_ptr - start_sequence_ptr + 1;
+                ptrdiff_t domain_length = end_sequence_ptr - start_sequence_ptr + 1;    //domain length by pointer substraction
 
                 memcpy(domain_sequence_buf, start_sequence_ptr, domain_length);
                 domain_sequence_buf[domain_length] = '\0';

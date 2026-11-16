@@ -1,5 +1,11 @@
-#include <limits.h>
-#include <stdio.h>
+/*
+* Hashtable implementation inspired by:
+* https://benhoyt.com/writings/hash-table-in-c/
+* https://www.youtube.com/watch?v=wg8hZxMRwcw
+*
+* Hash function reused from my previous IFJ project
+*/
+
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>

@@ -22,7 +22,7 @@
 #include "logging.h"
 
 void dns_error_response(char dns_message_buffer[], enum DnsResponseCode response_code, bool question_parsed, int qname_end_index, bool opt_in_response_flag, bool optional_record_type_flag, uint16_t optional_record_class, char dns_response_buffer_var[], int *dns_response_length_var) {
-    (void)optional_record_type_flag;
+    (void)optional_record_type_flag;    //due to warning
 
     uint8_t qr_for_response = 0x80;
     uint8_t opcode_for_response = dns_message_buffer[2] & 0x78;
@@ -60,10 +60,10 @@ void dns_error_response(char dns_message_buffer[], enum DnsResponseCode response
 
             udp_error_response_limit = optional_record_class;
 
-            if (udp_error_response_limit < 512) {
+            if (udp_error_response_limit < 512) {       //clamping
                 udp_error_response_limit = 512;
             }
-            else if (udp_error_response_limit > 1232) {
+            else if (udp_error_response_limit > 1232) { // max size
                 udp_error_response_limit = 1232;
 
             }
@@ -93,7 +93,7 @@ void dns_error_response(char dns_message_buffer[], enum DnsResponseCode response
         }
         else {
 
-        udp_error_response_limit = 512;
+        udp_error_response_limit = 512; //standart udp lim
 
         dns_response_buffer_var[10] = 0;
         dns_response_buffer_var[11] = 0;
@@ -112,7 +112,7 @@ void dns_error_response(char dns_message_buffer[], enum DnsResponseCode response
         dns_response_buffer_var[11] = 0x00;
 
         udp_error_response_limit = 512;
-        end_of_response_lenght = 12;
+        end_of_response_lenght = 12;    //only header
 
     }
 
@@ -120,6 +120,7 @@ void dns_error_response(char dns_message_buffer[], enum DnsResponseCode response
     dns_response_buffer_var[0] = dns_message_buffer[0];     //ID
     dns_response_buffer_var[1] = dns_message_buffer[1];
 
+    //flags
     dns_response_buffer_var[2] = qr_for_response | opcode_for_response | rd_for_repsonse;
 
     dns_response_buffer_var[3] = cd_for_response | ra_for_response | ad_for_response | z_for_response;
@@ -140,10 +141,10 @@ void dns_error_response(char dns_message_buffer[], enum DnsResponseCode response
         
         dns_response_buffer_var[2] = dns_response_buffer_var[2] | 0x02;     //TC
 
-        dns_response_buffer_var[6] = dns_response_buffer_var[6] & 0x00;
+        dns_response_buffer_var[6] = dns_response_buffer_var[6] & 0x00;     //ANCOUNT
         dns_response_buffer_var[7] = dns_response_buffer_var[7] & 0x00;
 
-        dns_response_buffer_var[8] = dns_response_buffer_var[8] & 0x00;
+        dns_response_buffer_var[8] = dns_response_buffer_var[8] & 0x00;      //NSCOUNT
         dns_response_buffer_var[9] = dns_response_buffer_var[9] & 0x00;
 
     }
@@ -166,7 +167,7 @@ int optional_section_record_parser(char dns_message_buffer[], int received_dns_m
             return -1;
         }
 
-        else if ((((dns_message_buffer[optional_section_index] << 8) | dns_message_buffer[optional_section_index + 1]) >> 14) == 3){        
+        else if ((((dns_message_buffer[optional_section_index] << 8) | dns_message_buffer[optional_section_index + 1]) >> 14) == 3){        //compress pointer
             optional_section_index += 2;
             break;
           
@@ -177,7 +178,7 @@ int optional_section_record_parser(char dns_message_buffer[], int received_dns_m
         }
     }
 
-    *optional_record_type_flag = (((dns_message_buffer[optional_section_index] << 8) | dns_message_buffer[optional_section_index + 1]) == 41);
+    *optional_record_type_flag = (((dns_message_buffer[optional_section_index] << 8) | dns_message_buffer[optional_section_index + 1]) == 41);  //opt check
 
     optional_section_index += 2;
 
@@ -210,7 +211,7 @@ void cleanup_sockets_func(int tcp_socket, int udp_socket) {
 
 }
 
-void delete_socket_fd(struct pollfd socket_fd_poll[], TcpClient tcp_content_clients[], int *socket_count, int socket_number) {
+void delete_socket_fd(struct pollfd socket_fd_poll[], TcpClient tcp_content_clients[], int *socket_count, int socket_number) {  //remove sockets from watching sockets in poll
 
     socket_fd_poll[socket_number] = socket_fd_poll[*socket_count - 1];
 
@@ -259,7 +260,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
         struct in_addr ipv4;
         struct in6_addr ipv6;
 
-        if (inet_pton(AF_INET, args->address, &ipv4)) {
+        if (inet_pton(AF_INET, args->address, &ipv4) == 1) {
 
             udp_v4_socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
             tcp_v4_socket_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -272,7 +273,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                 return EX_UNAVAILABLE;
             }
 
-            struct sockaddr_in bind_v4_addr;
+            struct sockaddr_in bind_v4_addr;       //family, port, address,
 
             bind_v4_addr.sin_family = AF_INET;
 
@@ -303,19 +304,9 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                 return EX_UNAVAILABLE;
             }
-
-            struct pollfd socket_fds[2];
-
-            socket_fds[0].fd = tcp_v4_socket_fd;
-            socket_fds[0].events = POLLIN;
-            socket_fds[0].revents = 0;
-
-            socket_fds[1].fd = udp_v4_socket_fd;
-            socket_fds[1].events = POLLIN;
-            socket_fds[1].revents = 0;
         }
 
-        else if (inet_pton(AF_INET6, args->address, &ipv6)){
+        else if (inet_pton(AF_INET6, args->address, &ipv6) == 1){
 
             udp_v6_socket_fd = socket(AF_INET6, SOCK_DGRAM, 0);
             tcp_v6_socket_fd = socket(AF_INET6, SOCK_STREAM, 0);
@@ -415,7 +406,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
         
         bind_v4_addr.sin_family = AF_INET;
 
-        bind_v4_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        bind_v4_addr.sin_addr.s_addr = htonl(INADDR_ANY);   //listen on all v4 addr
 
         bind_v6_addr.sin6_family = AF_INET6;
 
@@ -482,7 +473,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
         }
     }
 
-    struct pollfd socket_fd_poll[505];
+    struct pollfd socket_fd_poll[505];  //sockets which are being watched
     int socket_count = 0;
 
     if (udp_v4_socket_fd >= 0) {
@@ -541,15 +532,15 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
     }
 
 
-    TcpClient *tcp_content_clients = malloc(505 * sizeof(TcpClient));
+    TcpClient *tcp_content_clients = malloc(505 * sizeof(TcpClient));   //clients data
 
     fprintf(stderr,"The limit of current requests is 65\n");
 
     while (shutdown_flag == 0) {
 
-        for (int index_of_tcp_client = number_of_listening_sockets; index_of_tcp_client < socket_count; index_of_tcp_client++) {
+        for (int index_of_tcp_client = number_of_listening_sockets; index_of_tcp_client < socket_count; index_of_tcp_client++) {    //checking unactive clients
             if (difftime(time(NULL), tcp_content_clients[index_of_tcp_client].interval_from_last_change) >= 10) {
-                close(socket_fd_poll[index_of_tcp_client].fd);
+                close(socket_fd_poll[index_of_tcp_client].fd);      //disconecting
 
                 delete_socket_fd(socket_fd_poll, tcp_content_clients, &socket_count, index_of_tcp_client);
 
@@ -650,7 +641,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                 }
             }
 
-            else {
+            else {  //connected tcp client
                 tcp_client_flag = true;
 
                 client_address = tcp_content_clients[index_socket_fd_poll_buffer].client_address;
@@ -719,7 +710,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     size_of_received_stream = ((size_of_stream_high << 8) | size_of_stream_low);    //dns message length from the bytes
 
-                    if (tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count >= 2 + size_of_received_stream) {
+                    if (tcp_content_clients[index_socket_fd_poll_buffer].received_messages_bytes_count >= 2 + size_of_received_stream) {    //checking the complete dns message
                         memcpy(dns_message_buffer, tcp_content_clients[index_socket_fd_poll_buffer].message_content_buffer + 2, size_of_received_stream);
 
                         received_dns_message_length = size_of_received_stream;
@@ -779,7 +770,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         dns_error_response(dns_message_buffer, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
 
-                        if (tcp_client_flag == true) {
+                        if (tcp_client_flag == true) {          //tcp response
                             char tcp_response_buffer[2 + dns_response_length_var];
 
                             tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
@@ -796,7 +787,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
                                     break;
                                 }
 
@@ -804,37 +795,11 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         }
                         else {
 
-                            if (tcp_client_flag == true) {
-                                char tcp_response_buffer[2 + dns_response_length_var];
+                            
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
-                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
-                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
-
-
-                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
-
-                                int send_error_response_receiving_amount = 0;
-
-
-                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
-                                    int previous_amount = send_error_response_receiving_amount;
-
-                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
-
-                                    if (send_error_response_receiving_amount <= previous_amount) {
-                                        fprintf(stderr, "tcp response failed to send.\n");
-
-                                        break;
-                                    }
-
-                                }
-                            }
-                            else {
-                                int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                if (send_error_response == -1) {
-                                    //ERR
-                                }
+                            if (send_error_response == -1) {
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -866,7 +831,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -878,7 +843,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -899,7 +864,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
 
                     while (qname_index < received_dns_message_length) {
-                        if (dns_message_buffer[qname_index] == 0) {
+                        if (dns_message_buffer[qname_index] == 0) { //end of qname
 
                             qname_log_buffer_length = qname_index - 12 + 1;
 
@@ -914,7 +879,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             break;
                         
                         }
-                        else {
+                        else { //parsing qname labels
                             label_remaining_count = dns_message_buffer[qname_index];
 
                             if (label_remaining_count > 63) {
@@ -929,7 +894,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                             if (qname_index + label_remaining_count < received_dns_message_length) {
                                 if (label_remaining_count + qname_index_write < sizeof(qname)) {
-                                    for (; label_remaining_count != 0; label_remaining_count--) {
+                                    for (; label_remaining_count != 0; label_remaining_count--) {       //copying chars
                                         qname[qname_index_write] = dns_message_buffer[qname_index];
 
                                         qname_log_buffer[qname_index - 12] = dns_message_buffer[qname_index];
@@ -962,7 +927,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                                             
                                             if (send_error_response_receiving_amount <= previous_amount) {
-                                                fprintf(stderr, "tcp response failed to send.\n");
+                                                fprintf(stderr, "failed to send tcp response.\n");
 
                                                 break;
                                             }
@@ -973,7 +938,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                         int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                                         if (send_eror_response == -1) {
-                                            //ERR
+                                            fprintf(stderr, "failed to send udp response.\n");
                                         }
 
                                     }
@@ -1004,7 +969,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                         send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                         if (send_error_response_receiving_amount <= previous_amount) {
-                                            fprintf(stderr, "tcp response failed to send.\n");
+                                            fprintf(stderr, "failed to send tcp response.\n");
 
                                             break;
                                         }
@@ -1015,7 +980,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                     int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                                     if (send_eror_response == -1) {
-                                        //ERR
+                                        fprintf(stderr, "failed to send udp response.\n");
                                     }
                                 }
 
@@ -1026,15 +991,15 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                             if (qname_index < received_dns_message_length) {
                                 if (label_remaining_count == 0 && dns_message_buffer[qname_index] == '\0') {
-                                    //PASS
+                                    //pass
                                 }
                                 else {
-                                    if (qname_index_write + 1 < sizeof(qname)) {
+                                    if (qname_index_write + 1 < sizeof(qname)) {    //label splitting
                                         qname[qname_index_write] = '.';
 
                                         qname_index_write++;
                                     }
-                                    else {      //Owerflow
+                                    else {      //overflow
                                         dns_error_response(dns_message_buffer, 1, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                                         if (tcp_client_flag == true) {
@@ -1055,7 +1020,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                                 if (send_error_response_receiving_amount <= previous_amout) {
-                                                    fprintf(stderr, "tcp response failed to send.\n");
+                                                    fprintf(stderr, "failed to send tcp response.\n");
 
                                                     break;
                                                 }
@@ -1066,7 +1031,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                             int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                                             if (send_eror_response == -1) {
-                                                //ERR
+                                                fprintf(stderr, "failed to send udp response.\n");
                                             }
                                         }
                                         
@@ -1096,7 +1061,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                         send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                         if (send_error_response_receiving_amount <= previous_amount) {
-                                            fprintf(stderr, "tcp response failed to send.\n");
+                                            fprintf(stderr, "failed to send tcp response.\n");
 
                                             break;
                                         }
@@ -1107,7 +1072,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                     int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                                     if (send_eror_response == -1) {
-                                        //ERR
+                                        fprintf(stderr, "failed to send udp response.\n");
                                     }
                                 }
 
@@ -1136,7 +1101,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                         send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                         if (send_error_response_receiving_amount <= previous_amount) {
-                                            fprintf(stderr, "tcp response failed to send.\n");
+                                            fprintf(stderr, "failed to send tcp response.\n");
 
                                             break;
                                         }
@@ -1147,7 +1112,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                     int send_eror_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                                     if (send_eror_response == -1) {
-                                        //ERR
+                                        fprintf(stderr, "failed to send udp response.\n");
                                     }
                                 }
 
@@ -1179,7 +1144,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
                                 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1190,7 +1155,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1219,7 +1184,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1230,7 +1195,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1294,7 +1259,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                                 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr,"tcp response failed to send.\n");
+                                    fprintf(stderr,"failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1305,7 +1270,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1352,7 +1317,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                                 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr,"tcp response failed to send.\n");
+                                    fprintf(stderr,"failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1363,7 +1328,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1396,7 +1361,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 break;
                             }
 
-                            if (opt_record_number == 1) {
+                            if (opt_record_number == 1) {       //only one opt
                                 opt_in_response_flag = true;
 
                             }
@@ -1432,7 +1397,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                                 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr,"tcp response failed to send.\n");
+                                    fprintf(stderr,"failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1443,7 +1408,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1453,7 +1418,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     }
 
 
-                    if (qclass_full != 1) {
+                    if (qclass_full != 1) { //unsupported class
 
                         dns_error_response(dns_message_buffer, 4, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
@@ -1476,7 +1441,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1485,36 +1450,10 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         }
                         else {
                             
-                            if (tcp_client_flag == true) {
-                                char tcp_response_buffer[2 + dns_response_length_var];
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
-                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
-                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
-
-
-                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
-
-                                int send_error_response_receiving_amount = 0;
-
-                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
-                                    int previous_amount = send_error_response_receiving_amount;
-
-                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
-
-                                    if (send_error_response_receiving_amount <= previous_amount) {
-                                        fprintf(stderr, "tcp response failed to send \n");
-
-                                        break;
-                                    }
-
-                                }
-                            }
-                            else {
-                                int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                if (send_error_response == -1) {
-                                    //ERR
-                                }
+                            if (send_error_response == -1) {
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
 
                         }
@@ -1525,7 +1464,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         //end of query
                     }
 
-                    if (qtype_full == 251 || qtype_full == 252) {
+                    if (qtype_full == 251 || qtype_full == 252) {   //axfr, ixfr
 
                         dns_error_response(dns_message_buffer, 5, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
@@ -1548,7 +1487,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                                 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr,"tcp response failed to send.\n");
+                                    fprintf(stderr,"failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1559,7 +1498,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1594,7 +1533,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1605,7 +1544,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1617,7 +1556,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     ParalWorker *worker = malloc(sizeof(ParalWorker));
 
                     if (worker == NULL) {
-                        //ERR
+                        fprintf(stderr, "failed to allocate memory for the worker.\n");
                         dns_error_response(dns_message_buffer, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
@@ -1638,7 +1577,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1646,64 +1585,10 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             }
                         }
                         else {
+                            int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
-                            if (tcp_client_flag == true) {
-                                char tcp_response_buffer[2 + dns_response_length_var];
-
-                                tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0xFF;
-                                tcp_response_buffer[1] = dns_response_length_var & 0xFF;
-
-
-                                memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
-
-                                int send_error_response_receiving_amount = 0;
-
-
-                                while (send_error_response_receiving_amount < dns_response_length_var + 2) {
-                                    int previous_amount = send_error_response_receiving_amount;
-
-                                    send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
-
-                                    if (send_error_response_receiving_amount <= previous_amount) {
-                                        fprintf(stderr, "tcp response failed to send.\n");
-
-                                        break;
-                                    }
-
-                                }
-                            }
-                            else {
-                                if (tcp_client_flag == true) {
-                                    char tcp_response_buffer[2 + dns_response_length_var];
-
-                                    tcp_response_buffer[0] = (dns_response_length_var >> 8) & 0x0F;
-                                    tcp_response_buffer[1] = dns_response_length_var & 0xFF;
-
-
-                                    memcpy(tcp_response_buffer + 2, dns_response_buffer_var, dns_response_length_var);
-
-                                    int send_error_response_receiving_amount = 0;
-
-
-                                    while (send_error_response_receiving_amount < dns_response_length_var + 2) {
-                                        int previous_amount = send_error_response_receiving_amount;
-                                        send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
-
-                                        if (send_error_response_receiving_amount <= previous_amount) {
-                                            fprintf(stderr, "tcp response failed to send.\n");
-
-                                            break;
-                                        }
-
-                                    }
-                                }
-                                else {
-                                    int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
-
-                                    if (send_error_response == -1) {
-                                        //ERR
-                                    }
-                                }
+                            if (send_error_response == -1) {
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1720,7 +1605,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     worker->dns_query_buffer = malloc(received_dns_message_length);
 
                     if (worker->dns_query_buffer == NULL) {
-                        //ERR
+                        fprintf(stderr, "failed to allocate memory for the dns query buff.\n");
                         dns_error_response(dns_message_buffer, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
@@ -1740,7 +1625,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
 
                                     break;
                                 }
@@ -1751,7 +1636,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1794,7 +1679,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     worker->response_is_taken = false;
 
-                    for (index_in_arr = 0; index_in_arr < 65; index_in_arr++) {
+                    for (index_in_arr = 0; index_in_arr < 65; index_in_arr++) { //finding free slot for worker
                         if (actively_working_workers[index_in_arr] == NULL) {
                             worker->worker_index_in_arr = index_in_arr;
                             actively_working_workers[index_in_arr] = worker;
@@ -1825,7 +1710,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                                     
                                     if (send_error_response_receiving_amount <= previous_amount) {
-                                        fprintf(stderr,"tcp response failed to send.\n");
+                                        fprintf(stderr,"failed to send tcp response.\n");
 
                                         break;
                                     }
@@ -1835,7 +1720,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                                 if (send_error_response == -1) {
-                                    //ERR
+                                    fprintf(stderr, "failed to send udp response.\n");
                                 }
                             }
 
@@ -1846,7 +1731,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                         }
                     }
 
-                    if (index_in_arr == 65) {
+                    if (index_in_arr == 65) {   //limit of workers reached
                         continue;
                     }
                     
@@ -1855,7 +1740,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     int born_of_thread = pthread_create(&doh_worker_thread, NULL, doh_worker, worker);
 
                     if (born_of_thread != 0) {
-                        //ERR
+                        fprintf(stderr, "failed to create the thread.\n");
                         dns_error_response(dns_message_buffer, 2, question_parsed, qname_end_index, opt_in_response_flag, optional_record_type_flag, optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
                         if (tcp_client_flag == true) {
@@ -1875,7 +1760,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                                 send_error_response_receiving_amount += send(socket_fd_poll[index_socket_fd_poll_buffer].fd, tcp_response_buffer + send_error_response_receiving_amount, 2 + dns_response_length_var - send_error_response_receiving_amount, 0);
 
                                 if (send_error_response_receiving_amount <= previous_amount) {
-                                    fprintf(stderr, "tcp response failed to send.\n");
+                                    fprintf(stderr, "failed to send tcp response.\n");
                                     break;
                                 }
 
@@ -1885,7 +1770,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                             int send_error_response = sendto(socket_fd_poll[index_socket_fd_poll_buffer].fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&client_address, client_addr_len);
 
                             if (send_error_response == -1) {
-                                //ERR
+                                fprintf(stderr, "failed to send udp response.\n");
                             }
                         }
 
@@ -1902,7 +1787,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                     int reuslt_of_freeing_resources = pthread_detach(doh_worker_thread);
 
                     if (reuslt_of_freeing_resources != 0) {
-                        //ERR
+                        fprintf(stderr, "failed to detach the thread.\n");
                     }
                 }
             }
@@ -1918,8 +1803,8 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
         ParalWorker *worker = actively_working_workers[index_in_arr];
 
-        if (actively_working_workers[index_in_arr] != NULL && worker->response_is_taken == false) {
-            worker->response_is_taken = true;
+        if (actively_working_workers[index_in_arr] != NULL && worker->response_is_taken == false) {     //check for unanswered queries
+            worker->response_is_taken = true;   //prevent duplicate responses
 
             dns_error_response(worker->dns_query_buffer, 2, worker->question_parsed, worker->qname_end_index, worker->opt_in_response_flag, worker->optional_record_type_flag, worker->optional_record_class, dns_response_buffer_var, &dns_response_length_var);
 
@@ -1945,7 +1830,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
 
                     
                     if (send_error_response_receiving_amount <= previous_amount) {
-                        fprintf(stderr,"tcp response failed to send.\n");
+                        fprintf(stderr,"failed to send tcp response.\n");
 
                         break;
                     }
@@ -1956,7 +1841,7 @@ int communicate(ProgArgs *args, Hashtable *blocklist_hashtable) {
                 int send_error_response = sendto(worker->socket_fd, dns_response_buffer_var, dns_response_length_var, 0, (struct sockaddr *)&worker->client_address, worker->client_addr_len);
 
                 if (send_error_response == -1) {
-                    //ERR
+                    fprintf(stderr, "failed to send udp response.\n");
                 }
             }
 

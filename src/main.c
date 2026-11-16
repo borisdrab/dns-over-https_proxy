@@ -1,4 +1,3 @@
-#include <stdlib.h>
 #include <signal.h>
 
 #include "error_codes.h"
