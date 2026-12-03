@@ -375,3 +375,7 @@ FIT VUT Brno
 ### Reused Code and Project Materials
 
 - *IPK Project 1 – Network Scanner*. FIT VUT, 2026. Online. Available at: https://git.fit.vutbr.cz/xdrabbo00/IPK-Project1. [Accessed 2026-11-15]. Reused Makefile and LICENSE file.
+
+---
+
+⚠️ **Disclaimer:** This repository contains my original solution to an academic assignment and must not be copied or submitted as someone else's work.
